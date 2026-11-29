@@ -505,13 +505,15 @@ def _peak(session, week):
 
 
 def auto_balance(pool, rows, balance):
-    """Bench accounts at the balance threshold and release recovered ones. Returns the plan, or
-    None when nothing needs to change (a hot account that is already benched is not a change)."""
+    """Bench accounts at the balance threshold, release recovered ones and keep the less used account
+    first. Returns the plan, or None when nothing needs to change (a hot account that is already
+    benched is not a change; neither is an order that already matches the usage)."""
     plan = balance.plan_balance(rows)
     if plan is None:
         return None
     benched = {r.id for r in rows if r.benched}
-    if set(plan["bench"]) <= benched and not plan["release"]:
+    current = [e.id for e in sorted(pool.entries(), key=lambda e: e.priority) if e.id in plan["order"]]
+    if set(plan["bench"]) <= benched and not plan["release"] and current == plan["order"]:
         return None
     balance.apply_balance(pool, plan)
     return plan
@@ -595,7 +597,7 @@ def run_timer(store, db, pool_for, now, read, send, balance=None):
                 text = _balance_text(plan, {r.id: r.label for r in rows})
                 log_event(db, provider, "balance", text, "timer", epoch)
                 lines.append(f"{provider}: {text}")
-                if alerting:
+                if alerting and (plan["bench"] or plan["release"]):   # a pure reorder is not worth a message
                     send(f"HARP: {provider}", text)
             if not accounts or not alerting:
                 continue

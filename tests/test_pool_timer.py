@@ -134,6 +134,33 @@ class AutoBalanceTests(unittest.TestCase):
         self.assertEqual([e["kind"] for e in state.read_events(self.db, "anthropic", 0)], ["balance"])
         self.assertEqual(self.sent, [])  # no channel on: switch quietly
 
+    def test_puts_the_less_used_account_first_even_when_nobody_is_near_the_limit(self):
+        self.store.set_alerts({"auto_balance": True})
+        self.usage.update(m=53, p=52)   # both below 90%: nothing to bench, but p is the freer one
+        self.run_once(1_000_000)
+        self.assertIsNone(self.pro.last_status)
+        self.assertIsNone(self.max.last_status)
+        self.assertEqual([e.id for e in sorted(self.pools["anthropic"].entries(), key=lambda e: e.priority)], ["p", "m"])
+
+    def test_follows_the_usage_as_it_moves_and_stays_put_when_it_does_not(self):
+        self.store.set_alerts({"auto_balance": True})
+        order = lambda: [e.id for e in sorted(self.pools["anthropic"].entries(), key=lambda e: e.priority)]
+        self.usage.update(m=53, p=52)
+        self.run_once(1_000_000)
+        self.run_once(1_000_300)
+        self.assertEqual(order(), ["p", "m"])
+        self.assertEqual(len(state.read_events(self.db, "anthropic", 0)), 1)   # the repeat run changed nothing
+        self.usage.update(m=40, p=52)
+        self.run_once(1_000_600)
+        self.assertEqual(order(), ["m", "p"])
+
+    def test_a_pure_reorder_is_logged_but_does_not_message_the_channels(self):
+        self.store.set_alerts({"auto_balance": True, "desktop": True, "threshold": 99})
+        self.usage.update(m=53, p=52)
+        lines = self.run_once(1_000_000)
+        self.assertTrue(any("Now using Pro" in line for line in lines))
+        self.assertEqual(self.sent, [])
+
     def test_a_second_run_with_the_same_usage_does_not_rebalance(self):
         self.store.set_alerts({"auto_balance": True})
         self.run_once(1_000_000)
