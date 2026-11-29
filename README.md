@@ -21,6 +21,8 @@ HARP adds model routing, account quota monitoring, and subagent route settings t
 | Delegation | Save work types with a provider, model, and effort for Hermes subagents. Choose Local matching or Jev. |
 | Quota pane | Open provider accordions, see the current chat’s quota context, and inspect recent main and auxiliary model calls in Live Routing. |
 | Schedules and alerts | Schedule account parking and receive quota notifications through your desktop or Hermes Telegram channel. |
+| Automatic account switching | On by default. The HARP Timer checks every account every 5 minutes, and again shortly after a chat call (at most once a minute). An account at 90% or more steps aside until its window resets and the account with the most quota left runs next. It never benches every account at once. Turn it off under **Alerts → Switch accounts automatically**. |
+| Provider fallback | **Settings → Set up fallback** adds the other providers you are signed in to with OAuth (Codex, Claude, Nous) to Hermes' fallback chain, so a safety-filter block or an outage moves the chat to another provider. Restart the Hermes gateway after changing it. |
 
 ## Requirements
 
@@ -94,7 +96,7 @@ Turn **Cost ladder** off in **Diagram** to route among your own candidate models
 1. In **Anthropic** or **Codex**, use **Add account** if needed and **Live usage** to refresh quota readings. If Hermes omits an Anthropic plan, you can select a display plan for that account in **Quota → User Tracker**. Set routing weights separately in **Diagram → Provider load**.
 2. In **Diagram**, review the cost ladder and choose a **Focus**. Leave **Heavyweight** on **Auto by quota** or prefer one provider. Save your changes. The ladder uses models your Hermes install lists for Anthropic and Codex; turn the ladder off to pick your own models.
 3. Start in **Shadow** mode and send a normal Hermes chat message. Compare the recorded recommendation in **Diagram** with the request observed in **Quota → Live Routing**. Enable **Apply** when you are ready for HARP to change the model and effort within the chat’s current provider.
-4. In **Settings**, choose a progress bar or a ring for quota display and set the current chat’s auto-switch preference. For a quota warning, **Switch now** applies the offered route to the next message, and **Ignore** dismisses the warning. Hermes may require confirmation for a provider change.
+4. In **Settings**, press **Set up fallback** once so a refusal or outage on your main provider moves to another one. Then choose a progress bar or a ring for quota display and set the current chat’s auto-switch preference. For a quota warning, **Switch now** applies the offered route to the next message, and **Ignore** dismisses the warning. Hermes may require confirmation for a provider change.
 
 ### Routing self-improvement
 
