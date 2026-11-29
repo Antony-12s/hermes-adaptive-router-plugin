@@ -299,7 +299,7 @@ test('Quota pane shows two independent limits per account with bar and ring view
   assert.match(app.text(windows(before)[3]), /Weekly limit.*76%/)
   assert.match(app.text(windows(before)[3]), /Reset time unavailable/)
   assert.match(app.text(windows(before)[4]), /5-hour limit.*0%/)
-  assert.match(app.text(before), /Live routing.*Preview the Conversation.*claude-haiku.*aux:next_prompt.*anthropic.*effort not set · 1\.5s · 150 tok.*why does the app crash.*gpt-6-sol.*main · Jev · step 1.*Codex.*effort medium/)
+  assert.match(app.text(before), /Live routing.*Preview the Conversation.*claude-haiku.*aux:next_prompt.*Anthropic.*effort not set · 1\.5s · 150 tok.*why does the app crash.*gpt-6-sol.*main · Jev · step 1.*Codex.*effort medium/)
   const liveRows = app.nodes(before, node => node.type === 'li' && node.props?.className === 'harp-live-call')
   assert.equal(liveRows.length, 2)
   for (const row of liveRows) assert.equal(app.nodes(row, node => node.props?.className?.startsWith('harp-live-line')).length, 3)
@@ -492,6 +492,56 @@ test('each account row carries its own session and week quota; no separate provi
   assert.match(app.text(page), /32% left/)
 })
 
+test('quota cards colour by what is left, the same rule as the account bars', () => {
+  const app = fixture({ configured: false, usage: [] })
+  const cardBars = page => app.nodes(page, n => n.props?.className === 'harp-card')
+    .map(card => ({ title: app.text(card), bar: app.nodes(card, n => /^harp-bar/.test(n.props?.className || ''))[0]?.props.className }))
+    .filter(card => /Lowest (session|week) left/.test(card.title))
+  let [session, week] = cardBars(app.render())
+  assert.equal(session.bar, 'harp-bar', '100% left is not a warning')
+  assert.equal(week.bar, 'harp-bar', '32% left is fine')
+  const windows = app.results[0].data.accounts[0].usage.windows
+  windows[0].used_percent = 95     // 5% left
+  windows[1].used_percent = 80     // 20% left
+  ;[session, week] = cardBars(app.render())
+  assert.equal(session.bar, 'harp-bar bad')
+  assert.equal(week.bar, 'harp-bar warn')
+})
+
+test('the tab bar does not shift: the account-count pill keeps its slot on every tab', () => {
+  const app = fixture({ configured: false, usage: [] })
+  const pills = () => app.nodes(app.render(), n => n.props?.className === 'harp-pill')
+  assert.equal(pills().length, 1)
+  assert.equal(pills()[0].props.style, undefined)
+  app.slots[0] = 'diagram'
+  assert.equal(pills().length, 1, 'the slot stays so the tabs do not move')
+  assert.equal(pills()[0].props.style.visibility, 'hidden')
+  const labels = app.nodes(app.render(), n => n.type === 'div' && n.props?.role === 'group').flatMap(n => n.children.map(c => c.children[0]))
+  assert.ok(labels.includes('Anthropic') && !labels.includes('anthropic'))
+})
+
+test('the delegation load cards show what is left, like every other quota view', () => {
+  const app = routerPage()
+  app.slots[0] = 'delegation'
+  const page = app.render()
+  const text = app.text(page)
+  assert.match(text, /60% left/)
+  assert.match(text, /9% left: near its limit/)
+  assert.doesNotMatch(text, /% used/)
+  assert.equal(app.nodes(page, n => n.props?.['aria-label'] === 'Personal usage: 60% left').length, 1)
+})
+
+test('the router-setup prompt box fills the row instead of a narrow column', () => {
+  const app = fixture({ configured: false, usage: [] })
+  app.results.router = { data: { settings: { apply: false } } }
+  button(app, app.render(), 'Settings').props.onClick()
+  const boxes = app.nodes(app.render(), n => /harp-copybox/.test(n.props?.className || ''))
+  assert.equal(boxes.length, 1)
+  const rule = source.match(/\.harp-copybox textarea\{([^}]+)\}/)?.[1] || ''
+  assert.match(rule, /display:block/)
+  assert.match(rule, /width:100%/)
+})
+
 test('tokens card shows the estimated cost and request count', () => {
   const app = fixture({ configured: false, usage: [] })
   app.results[0].data.accounts[0].requests_24h = 424
@@ -547,7 +597,7 @@ test('top row picks Diagram or a provider; the second row holds the five views',
   const app = fixture({ configured: false, usage: [] })
   const page = app.render()
   const groups = JSON.parse(JSON.stringify(app.nodes(page, n => n.props?.role === 'group').map(g => g.children.map(b => b.children[0]))))
-  assert.deepEqual(groups[0], ['Summary', 'Diagram', 'Delegation', 'Type-safe', 'anthropic', 'Codex', 'API key', 'Settings'])
+  assert.deepEqual(groups[0], ['Summary', 'Diagram', 'Delegation', 'Type-safe', 'Anthropic', 'Codex', 'API key', 'Settings'])
   assert.deepEqual(groups[1], ['Accounts & usage', 'Activity', 'Report', 'Health', 'Alerts'])
   app.results.router = { data: routerData(), refetch() {} }
   tab(app, 'Diagram').props.onClick()
@@ -632,7 +682,7 @@ test('diagram shows the router: key state, flow, candidates, load and learning',
   assert.doesNotMatch(text, /Provider load limit/, 'focus and provider load moved to Delegation')
   app.slots[0] = 'delegation'
   const delegation = app.text(app.render())
-  for (const part of [/HERMES DELEGATION/, /Provider load limit/, /91%/, /near its limit/]) assert.match(delegation, part)
+  for (const part of [/HERMES DELEGATION/, /Provider load limit/, /9% left/, /near its limit/]) assert.match(delegation, part)
 })
 
 const LADDER = {

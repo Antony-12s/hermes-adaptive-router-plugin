@@ -273,11 +273,11 @@ function TrackerProvider({ title, query, meter, now, setDisplayPlan, savingPlan 
       return h('div', { key: account.id || name, className: 'harp-tracker-account' },
         h('b', null, plan, !reportedPlan && account.display_plan && h('small', { className: 'harp-muted' }, ' · Manual')),
         h('small', { className: 'harp-muted', title: account.id || undefined }, name),
-        !reportedPlan && setDisplayPlan && account.id && h('select', {
-          className: 'harp-select', value: account.display_plan || '', 'aria-label': `Plan for ${name}`,
-          disabled: savingPlan, onChange: event => setDisplayPlan(account.id, event.target.value || null),
-        }, h('option', { value: '' }, 'Use reported plan'), ...['Pro', 'Max', 'Max 5x', 'Max 20x'].map(option =>
-          h('option', { key: option, value: option }, option))),
+        !reportedPlan && setDisplayPlan && account.id && h(Pick, {
+          value: account.display_plan || '', label: `Plan for ${name}`,
+          options: [{ value: '', label: 'Use reported plan' }, 'Pro', 'Max', 'Max 5x', 'Max 20x'],
+          onChange: plan => !savingPlan && setDisplayPlan(account.id, plan || null),
+        }),
         h(AccountQuotaWindow, { account: name, provider: title, name: '5-hour limit', window: session, meter, now }),
         h(AccountQuotaWindow, { account: name, provider: title, name: 'Weekly limit', window: weekly, meter, now }))
     }))
@@ -371,7 +371,7 @@ function QuotaSettings({ onOpen, onWeights }) {
         h(Button, { size: 'sm', onClick: onWeights }, 'Provider weights'),
         h(Button, { size: 'sm', onClick: () => onOpen('delegation') }, 'Delegation'),
         h(Button, { size: 'sm', onClick: () => onOpen('diagram') }, 'Diagram')),
-      h('label', { className: 'harp-field' }, 'Copy into a new Hermes chat',
+      h('label', { className: 'harp-field harp-copybox' }, 'Copy into a new Hermes chat',
         h('textarea', { readOnly: true, rows: 5, value: 'Review my current HARP settings for Provider weights, Hermes Delegation and Diagram. Ask what outcomes I want, then propose the provider, agent and effort for each work type. Show the settings you would change and wait for my confirmation before saving.' }))),
     h(Section, { title: 'DEBUGGING HANDOFF' },
       h('div', { className: 'harp-card' },
@@ -533,6 +533,8 @@ const CSS = `
 .harp-key span{font-size:.6875rem;color:var(--ui-text-tertiary)}
 .harp-router-flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px}
 .harp-router-step{min-width:0;display:grid;align-content:start;gap:6px;padding:10px;border:1px solid var(--ui-stroke-tertiary);border-radius:8px;overflow-wrap:anywhere}
+.harp-copybox{display:block;font-size:.75rem;margin:6px 0 4px;color:var(--ui-text-secondary)}
+.harp-copybox textarea{display:block;box-sizing:border-box;width:100%;margin-top:4px;resize:vertical;background:var(--ui-bg-secondary);color:var(--ui-text-primary);border:1px solid var(--ui-stroke-tertiary);border-radius:4px;padding:5px;font:inherit}
 .harp-router-step textarea{box-sizing:border-box;width:100%;resize:vertical;background:var(--ui-bg-secondary);color:inherit;border:1px solid var(--ui-stroke-tertiary);border-radius:4px;padding:5px;font:inherit}
 @media(prefers-reduced-motion:no-preference){
   .harp-router-flow[data-decision] .harp-router-step{animation:harp-route-in .28s ease-out both}
@@ -605,24 +607,24 @@ function Meter({ percent, label, remaining = false }) {
   if (!Number.isFinite(percent)) return h('span', { className: 'harp-muted' }, 'No reading')
   const safe = Math.max(0, Math.min(100, percent))
   const used = remaining ? 100 - safe : safe
-  return h('div', { className: 'harp-quota', 'aria-label': `${label}: ${number.format(percent)}% ${remaining ? 'remaining' : 'used'}` },
+  return h('div', { className: 'harp-quota', 'aria-label': `${label}: ${number.format(percent)}% ${remaining ? 'left' : 'used'}` },
     h('span', { className: `harp-bar${used >= 90 ? ' bad' : used >= 75 ? ' warn' : ''}`, 'aria-hidden': true },
       h('i', { style: { width: `${safe}%` } })),
     h('span', null, `${number.format(percent)}%`))
 }
 
-function SummaryCard({ title, value, detail, percent, lines, action }) {
+function SummaryCard({ title, value, detail, left, lines, action }) {
   return h('div', { className: 'harp-card' },
     action && h('div', { style: { float: 'right' } }, action),
     h('div', { className: 'harp-card-k' }, title),
     h('div', { className: 'harp-card-v' }, value),
-    Number.isFinite(percent) && h('span', { className: `harp-bar${percent >= 90 ? ' bad' : percent >= 75 ? ' warn' : ''}`, 'aria-hidden': true },
-      h('i', { style: { width: `${Math.max(0, Math.min(100, percent))}%` } })),
+    Number.isFinite(left) && h('span', { className: `harp-bar${left <= 10 ? ' bad' : left <= 25 ? ' warn' : ''}`, 'aria-hidden': true },
+      h('i', { style: { width: `${Math.max(0, Math.min(100, left))}%` } })),
     detail && h('div', { className: 'harp-card-s' }, detail),
     ...(lines || []).filter(Boolean).map((line, i) => h('div', { className: 'harp-card-s', key: i }, line)))
 }
 
-const ROUTER_LABEL = { anthropic: 'anthropic', 'openai-codex': 'Codex' }
+const ROUTER_LABEL = { anthropic: 'Anthropic', 'openai-codex': 'Codex' }
 const KEY_TEXT = {
   ok: ['ok', 'Jev API found', 'Jev decides what the local learner is not sure about, and teaches it.'],
   none: ['warn', 'No Jev API key: the local learner decides (free)', 'It learns from your corrections. Add a Type-safe key to make it sharper and learn faster.'],
@@ -805,7 +807,7 @@ function RoutingPanel({ showWeights, onWeightsShown }) {
           const hot = load && load.used >= s.limit
           return h('div', { key: provider, className: hot ? 'hot' : '' },
             h('div', { className: 'harp-account' }, h('b', null, ROUTER_LABEL[provider]), h('span', { className: 'harp-grow' }),
-              h('span', { className: 'harp-muted' }, !load ? 'no usage read yet' : hot ? `${load.used}% used: near its limit` : `${load.used}% used`)),
+              h('span', { className: 'harp-muted' }, !load ? 'no usage read yet' : hot ? `${Math.round(100 - load.used)}% left: near its limit` : `${Math.round(100 - load.used)}% left`)),
             ...(data.accounts[provider] || []).map(a => h('div', { className: 'acc', key: a.id }, h('span', { title: a.label }, a.label),
               h(Pick, { value: (s.plans[provider] || {})[a.id] || 'auto', label: `Plan: ${a.label}`, wide: true,
                 options: [{ value: 'auto', label: `Auto · ${a.weight || 'x1'}` }, 'x1', 'x5', 'x10', 'x20'],
@@ -815,7 +817,7 @@ function RoutingPanel({ showWeights, onWeightsShown }) {
                   else plans[a.id] = v
                   edit({ plans: { ...s.plans, [provider]: plans } })
                 } }),
-              h(Meter, { percent: a.peak, label: `${a.label} usage` }))))
+              h(Meter, { percent: Number.isFinite(a.peak) ? 100 - a.peak : undefined, label: `${a.label} usage`, remaining: true }))))
         })))),
     data.ladder && h(LadderView, { ladder: data.ladder, mode: s.mode }))
 }
@@ -1079,8 +1081,8 @@ function Accounts({ query, canAct = false, onAction = () => {}, keyed = false })
         }))
       : h('div', { className: 'harp-cards' },
         h(SummaryCard, { title: 'In rotation', value: `${inRotation} / ${rows.length}`, detail: inRotation === rows.length ? 'all usable' : `${rows.length - inRotation} parked or blocked` }),
-        h(SummaryCard, { title: 'Lowest session left', value: topSession ? `${Math.max(0, Math.round(100 - topSession.value))}% left` : '–', detail: topSession ? topSession.label : 'read live usage', percent: topSession ? 100 - topSession.value : undefined }),
-        h(SummaryCard, { title: 'Lowest week left', value: topWeek ? `${Math.max(0, Math.round(100 - topWeek.value))}% left` : '–', detail: topWeek ? topWeek.label : 'read live usage', percent: topWeek ? 100 - topWeek.value : undefined }),
+        h(SummaryCard, { title: 'Lowest session left', value: topSession ? `${Math.max(0, Math.round(100 - topSession.value))}% left` : '–', detail: topSession ? topSession.label : 'read live usage', left: topSession ? 100 - topSession.value : undefined }),
+        h(SummaryCard, { title: 'Lowest week left', value: topWeek ? `${Math.max(0, Math.round(100 - topWeek.value))}% left` : '–', detail: topWeek ? topWeek.label : 'read live usage', left: topWeek ? 100 - topWeek.value : undefined }),
         h(SummaryCard, {
           title: 'Tokens, last 24 h', value: tokens ? compact.format(tokens) : '–',
           detail: tokens ? null : 'counting starts with the next request',
@@ -1145,7 +1147,7 @@ function ProviderSummary({ provider, title, query, now, onOpen }) {
   const rows = query.data?.accounts || []
   const keyed = KEY_PROVIDERS.includes(provider)
   const label = h(Fragment, null, title, h('span', { className: 'harp-grow' }),
-    h(Button, { size: 'sm', variant: 'ghost', onClick: () => onOpen(provider) }, h(Codicon, { name: 'link-external', size: '0.8rem' }), `Open ${title.toLowerCase()}`))
+    h(Button, { size: 'sm', variant: 'ghost', onClick: () => onOpen(provider) }, h(Codicon, { name: 'link-external', size: '0.8rem' }), `Open ${title[0]}${title.slice(1).toLowerCase()}`))
   if (!query.data) return h(Section, { title: label }, h(QueryState, { query, label: title.toLowerCase() }))
   if (!rows.length) return h(Section, { title: label }, h('div', { className: 'harp-empty' }, 'No accounts.'))
   const money = row => (row.price_24h != null ? `$${usd.format(row.price_24h)}` : '–')
@@ -1273,7 +1275,7 @@ function SummaryView({ onOpen }) {
         detail: tokens ? null : 'counting starts with the next request',
         lines: tokens ? [price != null && `$${usd.format(price)} at API prices`, requests ? `${number.format(requests)} requests` : null] : [] }),
       h(SummaryCard, { title: 'Accounts usable', value: `${usableCount} / ${quota.length}`, detail: 'anthropic and Codex' }),
-      h(SummaryCard, { title: 'Least left', value: lowest ? `${lowest.left}%` : '–', percent: lowest ? 100 - lowest.left : undefined,
+      h(SummaryCard, { title: 'Least left', value: lowest ? `${lowest.left}%` : '–', left: lowest ? lowest.left : undefined,
         detail: lowest ? `${lowest.label} · ${lowest.kind}${lowest.reset ? ` · ${countdown(lowest.reset, now)}` : ''}` : 'read live usage' }),
       h(SummaryCard, { title: 'Jev', value: jev?.state === 'ok' ? 'ready' : jev?.state || '–', detail: jev?.state === 'ok' ? `${jevTitle} · ${jev.label}` : jevTitle })),
     h(ActivityHeat, { now }),
@@ -1647,9 +1649,9 @@ function HarpPage() {
   return h('main', { className: 'harp-page' },
     h('header', { className: 'harp-head' },
       h('h1', { className: 'harp-title' }, 'HARP'),
-      !diagram && accounts.data && h('span', { className: 'harp-pill' }, accounts.data.accounts.length),
+      h('span', { className: 'harp-pill', style: diagram ? { visibility: 'hidden' } : undefined }, accounts.data ? accounts.data.accounts.length : 0),
       h(SegmentedControl, { options: [
-        { id: 'summary', label: 'Summary' }, { id: 'diagram', label: 'Diagram' }, { id: 'delegation', label: 'Delegation' }, { id: 'jev', label: 'Type-safe' }, { id: 'anthropic', label: 'anthropic' }, { id: 'openai-codex', label: 'Codex' }, { id: 'api', label: 'API key' }, { id: 'settings', label: 'Settings' }
+        { id: 'summary', label: 'Summary' }, { id: 'diagram', label: 'Diagram' }, { id: 'delegation', label: 'Delegation' }, { id: 'jev', label: 'Type-safe' }, { id: 'anthropic', label: 'Anthropic' }, { id: 'openai-codex', label: 'Codex' }, { id: 'api', label: 'API key' }, { id: 'settings', label: 'Settings' }
       ], value: top, onChange: pickTop }),
       h('span', { className: 'harp-grow' }),
       !diagram && h(Button, { size: 'sm', variant: 'ghost', 'aria-label': 'Refresh', disabled: accounts.isFetching || usage.isFetching,
