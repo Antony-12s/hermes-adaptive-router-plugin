@@ -394,11 +394,7 @@ def apply_turn_route(request=None, session_id=None, provider=None, api_mode=None
 
 def read_usage(provider, entry):
     """Read one pool credential's own usage windows, read-only (no credential repair)."""
-    from agent.account_usage import fetch_account_usage
-    from agent.account_usage_cache import _identity_id_for
-
-    return fetch_account_usage(provider, base_url=entry.runtime_base_url, api_key=entry.runtime_api_key,
-                               read_only=True, identity_id=_identity_id_for(provider, entry))
+    return _sibling("anthropic_usage").read_usage(provider, entry)
 
 
 def run_tick(_args=None):

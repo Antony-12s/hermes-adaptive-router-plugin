@@ -319,6 +319,20 @@ test('Quota pane shows two independent limits per account with bar and ring view
   assert.equal(windows(app.renderQuota('quota-pane')).length, 8)
 })
 
+test('Tracker renders one percent used as 99 percent remaining', (t) => {
+  const app = fixture({})
+  t.after(app.dispose)
+  app.results.accountsByProvider = {
+    anthropic: { data: { accounts: [{ id: 'max', label: 'Max account', usage: { plan: 'Max 5x', windows: [
+      { label: 'Current session', used_percent: 1 }, { label: 'Current week', used_percent: 0 },
+    ] } }] }, refetch() {} },
+    'openai-codex': { data: { accounts: [] }, refetch() {} },
+  }
+  const windows = app.nodes(app.renderQuota('quota-pane'), node => node.props?.className === 'harp-tracker-window')
+  assert.match(app.text(windows[0]), /5-hour limit.*99%/)
+  assert.match(app.text(windows[1]), /Weekly limit.*100%/)
+})
+
 test('Quota Tracker offers an Anthropic display plan only when metadata is missing', async () => {
   const app = fixture({})
   app.results.accountsByProvider = {

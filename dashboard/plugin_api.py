@@ -101,11 +101,7 @@ def _is_parked(entry, parked):
 
 
 def _read_usage(provider, entry):
-    from agent.account_usage import fetch_account_usage
-    from agent.account_usage_cache import _identity_id_for
-
-    return fetch_account_usage(provider, base_url=entry.runtime_base_url, api_key=entry.runtime_api_key,
-                               read_only=True, identity_id=_identity_id_for(provider, entry))
+    return _sibling("anthropic_usage").read_usage(provider, entry)
 
 
 def _reading(snapshot):
