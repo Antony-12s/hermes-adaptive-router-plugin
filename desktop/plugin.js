@@ -369,10 +369,9 @@ function QuotaSettings({ onOpen, onWeights }) {
     h(Section, { title: 'ROUTING SETUP' },
       h('div', { className: 'harp-tools' },
         h(Button, { size: 'sm', onClick: onWeights }, 'Provider weights'),
-        h(Button, { size: 'sm', onClick: () => onOpen('delegation') }, 'Delegation'),
-        h(Button, { size: 'sm', onClick: () => onOpen('diagram') }, 'Diagram')),
+        h(Button, { size: 'sm', onClick: () => onOpen('delegation') }, 'Delegation')),
       h('label', { className: 'harp-field harp-copybox' }, 'Copy into a new Hermes chat',
-        h('textarea', { readOnly: true, rows: 5, value: 'Review my current HARP settings for Provider weights, Hermes Delegation and Diagram. Ask what outcomes I want, then propose the provider, agent and effort for each work type. Show the settings you would change and wait for my confirmation before saving.' }))),
+        h('textarea', { readOnly: true, rows: 5, value: 'Review my current HARP settings for Provider weights and Hermes Delegation. Ask what outcomes I want, then propose the provider, agent and effort for each work type. Show the settings you would change and wait for my confirmation before saving.' }))),
     h(Section, { title: 'DEBUGGING HANDOFF' },
       h('div', { className: 'harp-card' },
         h('p', null, 'If a safety filter stops a step, pause that step and review why it was blocked.'),
@@ -531,6 +530,17 @@ const CSS = `
 .harp-key.warn{border-color:color-mix(in srgb,var(--ui-orange) 60%,transparent)}
 .harp-key b{display:block;font-size:.8125rem;font-weight:600;color:var(--ui-text-primary)}
 .harp-key span{font-size:.6875rem;color:var(--ui-text-tertiary)}
+.harp-route-scroll{overflow-x:auto;max-width:100%}
+.harp-workflow{position:relative;min-width:760px;height:300px;background:radial-gradient(var(--ui-stroke-tertiary) 1px,transparent 1px);background-size:16px 16px}
+.harp-workflow svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.harp-workflow path{fill:none;stroke:var(--ui-stroke-tertiary);stroke-width:2;vector-effect:non-scaling-stroke}
+.harp-workflow path.active{stroke:#80c99c;stroke-width:3}
+.harp-route-node{position:absolute;box-sizing:border-box;width:25%;min-height:90px;display:grid;align-content:center;gap:5px;padding:12px;background:var(--ui-bg-secondary);border:1px solid var(--ui-stroke-tertiary);border-radius:9px;transform:translateY(-50%);overflow-wrap:anywhere;font-size:.75rem}
+.harp-route-node:before,.harp-route-node:after{content:'';position:absolute;top:50%;width:8px;height:8px;border-radius:50%;background:var(--ui-bg-secondary);border:2px solid var(--ui-stroke-tertiary);transform:translateY(-50%)}
+.harp-route-node:before{left:-6px}.harp-route-node:after{right:-6px}.harp-route-node.active{border-color:#80c99c}.harp-route-node.active:before,.harp-route-node.active:after{border-color:#80c99c}
+.route-input{left:0;top:50%}.route-local{left:36%;top:25%}.route-jev{left:36%;top:75%}.route-pick{left:75%;top:50%}
+.harp-route-node textarea{box-sizing:border-box;width:100%;resize:none;background:transparent;color:inherit;border:0;font:inherit}
+@media(prefers-reduced-motion:no-preference){.harp-workflow[data-decision] .harp-route-node{animation:harp-node-fade .28s ease-out both}@keyframes harp-node-fade{from{opacity:.5}to{opacity:1}}}
 .harp-router-flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px}
 .harp-router-step{min-width:0;display:grid;align-content:start;gap:6px;padding:10px;border:1px solid var(--ui-stroke-tertiary);border-radius:8px;overflow-wrap:anywhere}
 .harp-copybox{display:block;font-size:.75rem;margin:6px 0 4px;color:var(--ui-text-secondary)}
@@ -651,23 +661,36 @@ function LadderView({ ladder, mode }) {
         `${t.anthropic.cost} / ${t['openai-codex'].cost}`] })) }))
 }
 
-function RouterFlow({ decision, jev }) {
+function decisionSource(by) {
+  return ({ local: 'Local Learner', jev: 'Jev', 'local-capped': 'Local Learner · capped', followup: 'Previous decision · follow-up' })[by] || 'Unknown'
+}
+
+function RouterFlow({ decision }) {
   const pick = decision?.pick || ''
   const [provider, ...model] = pick.split(':')
-  const [, jevStatus] = KEY_TEXT[jev?.state] || KEY_TEXT.down
-  return h('div', { key: decision?.id, className: 'harp-router-flow', 'data-decision': decision?.id },
-    h('div', { className: 'harp-router-step' }, h('b', null, 'Hermes message'),
-      h('textarea', { readOnly: true, rows: 2, 'aria-label': 'Latest routed Hermes message',
-        value: decision?.text || '', placeholder: 'No routed message yet' })),
-    h('div', { className: 'harp-router-step' }, h('b', null, 'Jev Thinking'),
-      h('span', null, decision?.by === 'jev' ? 'Jev classified this message'
-        : decision ? 'Selected by Local Learner' : 'Waiting for a routed message'),
-      h('small', { className: 'harp-muted' }, jevStatus)),
-    h('div', { className: 'harp-router-step' },
-      h('span', null, h('b', null, 'Provider'), ' · ', pick ? ROUTER_LABEL[provider] || provider : '—'),
-      h('span', null, h('b', null, 'Agent'), ' · ', model.join(':') || '—'),
-      h('span', null, h('b', null, 'Effort'), ' · ', decision?.effort || '—'),
-      decision && h('small', { className: 'harp-muted' }, decision.applied ? 'Apply mode' : 'Shadow recommendation')))
+  const local = decision?.by === 'local' || decision?.by === 'local-capped'
+  const jev = decision?.by === 'jev'
+  const link = (d, active) => h('path', { d, className: active ? 'active' : '', key: d })
+  return h('div', null,
+    h('p', { className: 'harp-muted' }, 'Highlighted lines show the recorded decision maker, not a complete execution trace.'),
+    h('div', { className: 'harp-route-scroll' },
+      h('div', { key: decision?.id, className: 'harp-workflow', 'data-decision': decision?.id },
+        h('svg', { viewBox: '0 0 1000 300', preserveAspectRatio: 'none', 'aria-hidden': true },
+          link('M 250 150 C 310 150 300 75 360 75', local),
+          link('M 250 150 C 310 150 300 225 360 225', jev),
+          link('M 610 75 C 680 75 680 150 750 150', local),
+          link('M 610 225 C 680 225 680 150 750 150', jev)),
+        h('div', { className: 'harp-route-node route-input' }, h('b', null, 'Hermes message'),
+          h('textarea', { readOnly: true, rows: 4, 'aria-label': 'Latest routed Hermes message', value: decision?.text || '', placeholder: 'No routed message yet' })),
+        h('div', { className: `harp-route-node route-local${local ? ' active' : ''}` }, h('b', null, 'Local Learner'),
+          h('small', null, local ? decisionSource(decision.by) : 'Not the recorded decision maker')),
+        h('div', { className: `harp-route-node route-jev${jev ? ' active' : ''}` }, h('b', null, 'Jev'),
+          h('small', null, jev ? 'Recorded decision maker' : 'Jev call not confirmed')),
+        h('div', { className: 'harp-route-node route-pick' }, h('b', null, 'Recommended route'),
+          h('span', null, `Provider · ${pick ? ROUTER_LABEL[provider] || provider : '—'}`),
+          h('span', null, `Agent · ${model.join(':') || '—'}`), h('span', null, `Effort · ${decision?.effort || '—'}`),
+          h('small', null, decision ? `${decisionSource(decision.by)} · ${decision.applied ? 'Apply setting on' : 'Shadow recommendation'}` : 'Waiting for a routed message')))),
+    h('p', { className: 'harp-muted' }, 'The actual API call is not linked to this decision; the recommendation does not prove what ran.'))
 }
 
 function RouterView({ onAddKey }) {
@@ -677,6 +700,8 @@ function RouterView({ onAddKey }) {
   const [busy, setBusy] = useState('')
   const [fixing, setFixing] = useState(null)
   const [verifying, setVerifying] = useState(null)
+  const [selectedDecision, setSelectedDecision] = useState('')
+  const [replay, setReplay] = useState(0)
   const data = query.data
   if (!data) return h(QueryState, { query, label: 'router' })
   const s = draft || data.settings
@@ -708,7 +733,11 @@ function RouterView({ onAddKey }) {
       data.jev.state === 'none'
         ? h(Button, { size: 'sm', variant: 'outline', onClick: onAddKey }, 'Add Jev API key')
         : h(Button, { size: 'sm', variant: 'ghost', disabled: !!busy, onClick: () => act('Check', async () => { await post('/router/check-key', {}); query.refetch() }) }, 'Check now')),
-    h(Section, { title: 'LATEST ROUTED MESSAGE' }, h(RouterFlow, { decision: data.recent[0], jev: data.jev })),
+    h(Section, { title: 'LATEST ROUTED MESSAGE' },
+      data.recent.length > 1 && h(Pick, { label: 'Routed message', value: selectedDecision || String(data.recent[0].id),
+        options: data.recent.map(row => ({ value: String(row.id), label: `#${row.id} · ${row.text || '(empty)'}` })), onChange: setSelectedDecision, wide: true }),
+      h(Button, { size: 'sm', variant: 'ghost', onClick: () => setReplay(replay + 1) }, 'Replay motion'),
+      h(RouterFlow, { key: replay, decision: data.recent.find(row => String(row.id) === selectedDecision) || data.recent[0] })),
     delegation.data?.latest && h(Section, { title: 'LATEST HERMES DELEGATION' },
       h(DelegatedResult, { result: delegation.data.latest })),
     !data.ladder && h(Section, { title: 'MODELS IT CAN PICK' },
@@ -735,7 +764,7 @@ function RouterView({ onAddKey }) {
       data.recent.length
         ? h(Table, { label: 'Recent picks', headings: ['Message', 'Picked', 'By', 'Was on', ''], rows: data.recent.map(row => ({ key: row.id, cells: [
             h('span', { className: 'harp-status' }, row.text),
-            `${shortId(row.pick)} · ${row.effort}`, row.by === 'jev' ? 'Jev' : 'local', row.current || '–',
+            `${shortId(row.pick)} · ${row.effort}`, decisionSource(row.by), row.current || '–',
             h('div', null,
               row.verified ? h('span', { className: 'harp-muted' }, 'Result verified')
                 : verifying === row.id
@@ -1651,7 +1680,7 @@ function HarpPage() {
       h('h1', { className: 'harp-title' }, 'HARP'),
       h('span', { className: 'harp-pill', style: diagram ? { visibility: 'hidden' } : undefined }, accounts.data ? accounts.data.accounts.length : 0),
       h(SegmentedControl, { options: [
-        { id: 'summary', label: 'Summary' }, { id: 'diagram', label: 'Diagram' }, { id: 'delegation', label: 'Delegation' }, { id: 'jev', label: 'Type-safe' }, { id: 'anthropic', label: 'Anthropic' }, { id: 'openai-codex', label: 'Codex' }, { id: 'api', label: 'API key' }, { id: 'settings', label: 'Settings' }
+        { id: 'summary', label: 'Summary' }, { id: 'delegation', label: 'Delegation' }, { id: 'jev', label: 'Type-safe' }, { id: 'anthropic', label: 'Anthropic' }, { id: 'openai-codex', label: 'Codex' }, { id: 'api', label: 'API key' }, { id: 'settings', label: 'Settings' }
       ], value: top, onChange: pickTop }),
       h('span', { className: 'harp-grow' }),
       !diagram && h(Button, { size: 'sm', variant: 'ghost', 'aria-label': 'Refresh', disabled: accounts.isFetching || usage.isFetching,
@@ -1665,7 +1694,7 @@ function HarpPage() {
         { id: 'report', label: 'Report' }, { id: 'health', label: 'Health' }, { id: 'alerts', label: 'Alerts' }], value: view, onChange: setView }),
       view === 'usage' && h('span', null, accounts.data?.live_read_at ? `Live usage read ${stamp(accounts.data.live_read_at * 1000, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : 'Live usage not read yet')),
     h('div', { className: 'harp-body' }, top === 'summary' ? h(SummaryView, { onOpen: pickTop })
-      : top === 'api' ? h(ApiKeysView) : top === 'delegation' ? h(DelegationView, { showWeights, onWeightsShown: () => setShowWeights(false) }) : top === 'settings' ? h(QuotaSettings, { onOpen: pickTop, onWeights: () => { setShowWeights(true); pickTop('delegation') } }) : diagram ? h(RouterView, { onAddKey: () => pickTop('jev') })
+      : top === 'api' ? h(ApiKeysView) : top === 'delegation' ? h('div', null, h(RouterView, { onAddKey: () => pickTop('jev') }), h(DelegationView, { showWeights, onWeightsShown: () => setShowWeights(false) })) : top === 'settings' ? h(QuotaSettings, { onOpen: pickTop, onWeights: () => { setShowWeights(true); pickTop('delegation') } }) : diagram ? h(RouterView, { onAddKey: () => pickTop('jev') })
       : view === 'activity' ? h(ActivityView, { provider })
         : view === 'report' ? h(ReportView, { provider })
           : view === 'health' ? h(HealthView, { provider })

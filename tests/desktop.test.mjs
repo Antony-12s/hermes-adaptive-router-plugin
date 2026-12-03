@@ -191,7 +191,6 @@ test('Delegation saves a manual work route and Diagram shows the Hermes result',
   const request = app.requests.find(item => item.path === '/delegation' && item.method === 'POST')
   assert.equal(request.body.jobs[0].model, 'gpt-6-sol')
   assert.equal(request.body.jobs[0].effort, 'high')
-  button(app, app.render(), 'Diagram').props.onClick()
   assert.match(app.text(app.render()), /LATEST HERMES DELEGATION.*Review PR.*Manual/)
 })
 
@@ -309,7 +308,7 @@ test('Quota pane shows two independent limits per account with bar and ring view
   app.slots[0] = 'summary'
   button(app, app.render(), 'Settings').props.onClick()
   const settings = app.render()
-  assert.match(app.text(settings), /Provider weights.*Delegation.*Diagram.*Copy into a new Hermes chat/)
+  assert.match(app.text(settings), /Provider weights.*Delegation.*Copy into a new Hermes chat/)
   const style = app.nodes(settings, node => node.type === 'select' && node.props.value === 'bar')[0]
   style.props.onChange({ target: { value: 'ring' } })
   const rings = app.nodes(app.renderQuota('quota-pane'), node => node.props?.role === 'meter')
@@ -611,12 +610,12 @@ test('top row picks Diagram or a provider; the second row holds the five views',
   const app = fixture({ configured: false, usage: [] })
   const page = app.render()
   const groups = JSON.parse(JSON.stringify(app.nodes(page, n => n.props?.role === 'group').map(g => g.children.map(b => b.children[0]))))
-  assert.deepEqual(groups[0], ['Summary', 'Diagram', 'Delegation', 'Type-safe', 'Anthropic', 'Codex', 'API key', 'Settings'])
+  assert.deepEqual(groups[0], ['Summary', 'Delegation', 'Type-safe', 'Anthropic', 'Codex', 'API key', 'Settings'])
   assert.deepEqual(groups[1], ['Accounts & usage', 'Activity', 'Report', 'Health', 'Alerts'])
   app.results.router = { data: routerData(), refetch() {} }
-  tab(app, 'Diagram').props.onClick()
+  tab(app, 'Delegation').props.onClick()
   const diagram = app.render()
-  assert.match(app.text(diagram), /Jev Thinking/)
+  assert.match(app.text(diagram), /Local Learner.*Jev/)
   assert.equal(app.nodes(diagram, n => n.props?.role === 'group' && app.text(n).includes('Activity')).length, 0)
   assert.equal(app.nodes(diagram, n => n.type === 'button' && n.children.includes('Add account')).length, 0)
   tab(app, 'Codex').props.onClick()
@@ -688,10 +687,54 @@ function routerPage(data = routerData()) {
   return app
 }
 
+test('Delegation includes the workflow and routing controls in one page', () => {
+  const app = routerPage()
+  app.slots[0] = 'delegation'
+  const page = app.render()
+  const text = app.text(page)
+  assert.match(text, /LATEST ROUTED MESSAGE/)
+  assert.match(text, /HERMES DELEGATION/)
+  assert.match(text, /WHAT IT LEARNED/)
+  const navigation = app.nodes(page, n => n.props?.role === 'group')[0]
+  assert.doesNotMatch(app.text(navigation), /Diagram/)
+})
+
+test('workflow shows separate deciders without inventing the unrecorded route', () => {
+  const app = routerPage(routerData({ recent: [{ id: 7, text: 'hello', pick: 'anthropic:claude-sonnet-5', effort: 'medium', by: 'local', applied: 0 }] }))
+  const page = app.render()
+  const text = app.text(page)
+  assert.match(text, /Local Learner/)
+  assert.match(text, /Jev/)
+  assert.match(text, /Jev call not confirmed/)
+  assert.match(text, /Shadow recommendation/)
+  assert.ok(app.nodes(page, node => node.type === 'path').length >= 4)
+})
+
+test('a follow-up does not falsely highlight Local or Jev', () => {
+  const app = routerPage(routerData({ recent: [{ id: 9, text: 'ok', pick: 'anthropic:opus', by: 'followup', applied: 1 }] }))
+  const page = app.render()
+  assert.match(app.text(page), /Previous decision · follow-up/)
+  assert.match(app.text(page), /Apply setting on/)
+  assert.equal(app.nodes(page, node => node.type === 'path' && node.props.className === 'active').length, 0)
+})
+
+test('choosing a recent decision updates the route', () => {
+  const app = routerPage(routerData({ recent: [
+    { id: 1, text: 'one', pick: 'anthropic:opus', by: 'local' },
+    { id: 2, text: 'two', pick: 'openai-codex:gpt', by: 'jev' }
+  ] }))
+  let page = app.render()
+  const picker = app.nodes(page, node => node.type === 'select' && node.props['aria-label'] === 'Routed message')[0]
+  picker.props.onChange({ target: { value: '2' } })
+  page = app.render()
+  assert.equal(app.nodes(page, node => node.props?.['data-decision'] === 2).length, 1)
+  assert.equal(app.nodes(page, node => node.type === 'path' && node.props.className === 'active').length, 2)
+})
+
 test('diagram shows the router: key state, flow, candidates, load and learning', () => {
   const app = routerPage()
   const text = app.text(app.render())
-  for (const part of [/Jev API found/, /Tony/, /Jev Thinking/, /Provider/, /Agent/, /Effort/, /gpt-6-sol/, /Shadow/, /why does the app crash/, /9 of 12/])
+  for (const part of [/Jev API found/, /Tony/, /Local Learner/, /Jev/, /Provider/, /Agent/, /Effort/, /gpt-6-sol/, /Shadow/, /why does the app crash/, /9 of 12/])
     assert.match(text, part)
   assert.doesNotMatch(text, /Provider load limit/, 'focus and provider load moved to Delegation')
   app.slots[0] = 'delegation'
