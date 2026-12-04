@@ -689,7 +689,7 @@ function RouterFlow({ decision }) {
         h('div', { className: 'harp-route-node route-pick' }, h('b', null, 'Recommended route'),
           h('span', null, `Provider · ${pick ? ROUTER_LABEL[provider] || provider : '—'}`),
           h('span', null, `Agent · ${model.join(':') || '—'}`), h('span', null, `Effort · ${decision?.effort || '—'}`),
-          h('small', null, decision ? `${decisionSource(decision.by)} · ${decision.applied ? 'Apply setting on' : 'Shadow recommendation'}` : 'Waiting for a routed message')))),
+          h('small', null, decision ? `${decisionSource(decision.by)} · Apply setting ${decision.applied ? 'on' : 'off'}` : 'Waiting for a routed message')))),
     h('p', { className: 'harp-muted' }, 'The actual API call is not linked to this decision; the recommendation does not prove what ran.'))
 }
 
@@ -704,12 +704,12 @@ function RouterView({ onAddKey }) {
   const [replay, setReplay] = useState(0)
   const data = query.data
   if (!data) return h(QueryState, { query, label: 'router' })
-  const s = draft || data.settings
-  const edit = changes => setDraft({ ...s, ...changes })
+  const s = { ...data.settings, ...draft }
+  const edit = changes => setDraft({ ...draft, ...changes })
   const setCand = (i, changes) => edit({ candidates: s.candidates.map((c, j) => (j === i ? { ...c, ...changes } : c)) })
   const move = (i, d) => { const list = [...s.candidates]; [list[i], list[i + d]] = [list[i + d], list[i]]; edit({ candidates: list }) }
   const act = async (name, fn) => { setBusy(name); try { await fn() } catch (e) { notify('error', `${name}: ${failure(e)}`) } finally { setBusy('') } }
-  const save = () => act('Save', async () => { await post('/router/settings', s); setDraft(null); notify('success', 'Router saved.'); query.refetch() })
+  const save = () => act('Save', async () => { await post('/router/settings', draft); setDraft(null); notify('success', 'Router saved.'); query.refetch() })
   const vote = (row, label) => act('Feedback', async () => { await post('/router/feedback', { id: row.id, label }); setFixing(null); notify('success', 'Learned.'); query.refetch() })
   const verify = row => act('Verify result', async () => {
     await post('/router/verify', { id: row.id })
@@ -718,6 +718,7 @@ function RouterView({ onAddKey }) {
   })
   const [cls, title, detail] = KEY_TEXT[data.jev.state] || KEY_TEXT.down
   const st = data.stats
+  const selectedRoute = data.recent.find(row => String(row.id) === selectedDecision) || data.recent[0]
   return h('div', null,
     h('div', { className: 'harp-tools' },
       h(Switch, { checked: s.enabled, 'aria-label': 'Router on', onCheckedChange: value => edit({ enabled: value }) }), 'Router',
@@ -734,10 +735,10 @@ function RouterView({ onAddKey }) {
         ? h(Button, { size: 'sm', variant: 'outline', onClick: onAddKey }, 'Add Jev API key')
         : h(Button, { size: 'sm', variant: 'ghost', disabled: !!busy, onClick: () => act('Check', async () => { await post('/router/check-key', {}); query.refetch() }) }, 'Check now')),
     h(Section, { title: 'LATEST ROUTED MESSAGE' },
-      data.recent.length > 1 && h(Pick, { label: 'Routed message', value: selectedDecision || String(data.recent[0].id),
+      data.recent.length > 1 && h(Pick, { label: 'Routed message', value: String(selectedRoute.id),
         options: data.recent.map(row => ({ value: String(row.id), label: `#${row.id} · ${row.text || '(empty)'}` })), onChange: setSelectedDecision, wide: true }),
       h(Button, { size: 'sm', variant: 'ghost', onClick: () => setReplay(replay + 1) }, 'Replay motion'),
-      h(RouterFlow, { key: replay, decision: data.recent.find(row => String(row.id) === selectedDecision) || data.recent[0] })),
+      h(RouterFlow, { key: replay, decision: selectedRoute })),
     delegation.data?.latest && h(Section, { title: 'LATEST HERMES DELEGATION' },
       h(DelegatedResult, { result: delegation.data.latest })),
     !data.ladder && h(Section, { title: 'MODELS IT CAN PICK' },
@@ -802,11 +803,11 @@ function RoutingPanel({ showWeights, onWeightsShown }) {
     onWeightsShown?.()
   }, [data, showWeights, onWeightsShown])
   if (!data) return h(QueryState, { query, label: 'router' })
-  const s = draft || data.settings
-  const edit = changes => setDraft({ ...s, ...changes })
+  const s = { ...data.settings, ...draft }
+  const edit = changes => setDraft({ ...draft, ...changes })
   const save = async () => {
     setSaving(true)
-    try { await post('/router/settings', s); setDraft(null); notify('success', 'Routing saved.'); query.refetch() }
+    try { await post('/router/settings', draft); setDraft(null); notify('success', 'Routing saved.'); query.refetch() }
     catch (error) { notify('error', `Save routing: ${failure(error)}`) }
     finally { setSaving(false) }
   }

@@ -687,6 +687,18 @@ function routerPage(data = routerData()) {
   return app
 }
 
+test('independent routing drafts save only their own changed fields', async () => {
+  const app = routerPage(); app.slots[0] = 'delegation'
+  let page = app.render()
+  app.nodes(page, node => node.type === 'switch' && node.props['aria-label'] === 'Router on')[0].props.onCheckedChange(false)
+  page = app.render(); button(app, page, 'Best').props.onClick()
+  page = app.render(); await app.nodes(page, node => node.props?.['data-action'] === 'save-router')[0].props.onClick()
+  page = app.render(); await app.nodes(page, node => node.props?.['data-action'] === 'save-routing')[0].props.onClick()
+  const writes = app.requests.filter(request => request?.path === '/router/settings')
+  assert.deepEqual(JSON.parse(JSON.stringify(writes.map(write => write.body))), [{ enabled: false }, { mode: 'best' }])
+  assert.deepEqual({ ...routerData().settings, ...writes[0].body, ...writes[1].body }.enabled, false)
+})
+
 test('Delegation includes the workflow and routing controls in one page', () => {
   const app = routerPage()
   app.slots[0] = 'delegation'
@@ -706,7 +718,8 @@ test('workflow shows separate deciders without inventing the unrecorded route', 
   assert.match(text, /Local Learner/)
   assert.match(text, /Jev/)
   assert.match(text, /Jev call not confirmed/)
-  assert.match(text, /Shadow recommendation/)
+  assert.match(text, /Apply setting off/)
+  assert.doesNotMatch(text, /Shadow recommendation/)
   assert.ok(app.nodes(page, node => node.type === 'path').length >= 4)
 })
 
@@ -729,6 +742,23 @@ test('choosing a recent decision updates the route', () => {
   page = app.render()
   assert.equal(app.nodes(page, node => node.props?.['data-decision'] === 2).length, 1)
   assert.equal(app.nodes(page, node => node.type === 'path' && node.props.className === 'active').length, 2)
+})
+
+test('expired message selection follows the latest available decision', () => {
+  const app = routerPage(routerData({ recent: [
+    { id: 1, text: 'one', pick: 'anthropic:opus', by: 'local' },
+    { id: 2, text: 'two', pick: 'openai-codex:gpt', by: 'jev' }
+  ] }))
+  let page = app.render()
+  app.nodes(page, node => node.type === 'select' && node.props['aria-label'] === 'Routed message')[0].props.onChange({ target: { value: '2' } })
+  app.results.router.data.recent = [
+    { id: 3, text: 'three', pick: 'anthropic:opus', by: 'local' },
+    { id: 1, text: 'one', pick: 'anthropic:opus', by: 'local' }
+  ]
+  page = app.render()
+  const picker = app.nodes(page, node => node.type === 'select' && node.props['aria-label'] === 'Routed message')[0]
+  assert.equal(picker.props.value, '3')
+  assert.equal(app.nodes(page, node => node.props?.['data-decision'] === 3).length, 1)
 })
 
 test('diagram shows the router: key state, flow, candidates, load and learning', () => {
@@ -796,7 +826,7 @@ test('focus, plan weights and heavyweight are saved together from Delegation', a
   assert.equal(body.mode, 'best')
   assert.equal(body.heavyweight, choice)
   assert.equal(body.plans.anthropic.a1, 'x20')
-  assert.equal(body.candidates.length, 2)
+  assert.equal(Object.hasOwn(body, 'candidates'), false, 'unchanged candidates must not overwrite a separate draft')
 })
 
 test('feedback reaches the backend and Diagram has no sample runner', async () => {
