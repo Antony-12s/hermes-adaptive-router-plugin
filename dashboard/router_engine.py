@@ -58,7 +58,14 @@ class Engine:
 
     def save(self, changes):
         with self._lock:
-            settings = router.validate({**self.settings(), **changes})
+            previous = self.settings()
+            settings = router.validate({**previous, **changes})
+            if (previous["ladder"] and changes.get("ladder") is False
+                    and "heavyweight" not in changes and settings["heavyweight"] in ladder.RUNGS):
+                provider = settings["heavyweight"]
+                candidate = next((c for c in settings["candidates"] if c["provider"] == provider), None)
+                if candidate:
+                    settings["heavyweight"] = router.candidate_id(candidate)
             if (not settings["ladder"] and {"candidates", "heavyweight", "ladder"} & changes.keys()
                     and settings["heavyweight"]
                     and settings["heavyweight"] not in {router.candidate_id(c) for c in settings["candidates"]}):
