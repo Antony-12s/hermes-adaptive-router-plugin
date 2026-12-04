@@ -58,7 +58,12 @@ class Engine:
 
     def save(self, changes):
         with self._lock:
-            return router.save_settings(self.settings_path, {**self.settings(), **changes})
+            settings = router.validate({**self.settings(), **changes})
+            if (not settings["ladder"] and {"candidates", "heavyweight", "ladder"} & changes.keys()
+                    and settings["heavyweight"]
+                    and settings["heavyweight"] not in {router.candidate_id(c) for c in settings["candidates"]}):
+                raise ValueError("Heavyweight must match a saved candidate. Save a valid heavyweight or select Auto first.")
+            return router.save_settings(self.settings_path, settings)
 
     def set_anthropic_display_plan(self, account_id, plan):
         if plan is not None and plan not in router.ANTHROPIC_DISPLAY_PLANS:

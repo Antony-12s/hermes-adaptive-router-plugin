@@ -58,13 +58,13 @@ function fixture(usage, session = {}) {
       return kind === 'usage' ? results[1] : kind === 'accounts' ? (results.accountsByProvider?.[options.queryKey[2]] || results[0]) : (results[kind] || { data: undefined })
     },
     Switch: props => ({ type: 'switch', props, children: [] }),
-    useState: initial => { const slot = index++; return [slots[slot] ?? initial, value => { slots[slot] = value }] },
+    useState: initial => { const slot = index++; return [slots[slot] ?? initial, value => { slots[slot] = typeof value === 'function' ? value(slots[slot] ?? initial) : value }] },
     h: (type, props, ...children) => ({ type, props: props || {}, children }),
     console
   }
   vm.runInNewContext(source, sandbox, { filename: 'desktop/plugin.js' })
   const registrations = []
-  sandbox.plugin.register({ rest: (path, options) => { requests.push(options ? { path, ...options } : path); return Promise.resolve({ changed: false, results: [], message: 'ok' }) }, os: {}, onDispose(fn) { dispose.push(fn) }, onEvent(name, fn) { if (name === 'plugin.harp.quota') quotaEvent = fn }, registerMany: entries => registrations.push(...entries) })
+  sandbox.plugin.register({ rest: (path, options) => { requests.push(options ? { path, ...options } : path); return session.rest ? session.rest(path, options) : Promise.resolve({ changed: false, results: [], message: 'ok' }) }, os: {}, onDispose(fn) { dispose.push(fn) }, onEvent(name, fn) { if (name === 'plugin.harp.quota') quotaEvent = fn }, registerMany: entries => registrations.push(...entries) })
   function expand(node) {
     if (Array.isArray(node)) return node.map(expand)
     if (node == null || typeof node !== 'object') return node
@@ -686,6 +686,77 @@ function routerPage(data = routerData()) {
   app.slots[0] = 'diagram'
   return app
 }
+
+test('edits made during router save stay pending after the request completes', async () => {
+  let resolveSave
+  const deferred = new Promise(resolve => { resolveSave = resolve })
+  const app = fixture({}, { rest: (path) => path === '/router/settings' ? deferred : Promise.resolve({}) })
+  app.slots[0] = 'diagram'
+  app.results.router = { data: routerData(), refetch() { this.data.settings.enabled = false } }
+  let page = app.render()
+  app.nodes(page, n => n.type === 'switch' && n.props['aria-label'] === 'Router on')[0].props.onCheckedChange(false)
+  page = app.render()
+  const pending = app.nodes(page, n => n.props?.['data-action'] === 'save-router')[0].props.onClick()
+  page = app.render(); button(app, page, 'Apply on the same provider').props.onClick()
+  resolveSave({}); await pending
+  page = app.render()
+  assert.match(app.text(page), /Unsaved changes/)
+  assert.equal(app.nodes(page, n => n.type === 'button' && n.children.includes('Apply on the same provider'))[0].props['aria-pressed'], true)
+})
+
+test('edits made during routing save remain pending', async () => {
+  let resolveSave
+  const deferred = new Promise(resolve => { resolveSave = resolve })
+  const app = fixture({}, { rest: path => path === '/router/settings' ? deferred : Promise.resolve({}) })
+  app.slots[0] = 'delegation'
+  app.results.router = { data: routerData(), refetch() { this.data.settings.mode = 'best' } }
+  app.results.delegation = { data: { settings: { classifier: 'local', jobs: [] }, models: {}, latest: null }, refetch() {} }
+  button(app, app.render(), 'Best').props.onClick()
+  let page = app.render()
+  const pending = app.nodes(page, n => n.props?.['data-action'] === 'save-routing')[0].props.onClick()
+  page = app.render(); app.nodes(page, n => n.type === 'select' && n.props['aria-label'] === 'Load limit')[0].props.onChange({ target: { value: '90' } })
+  resolveSave({}); await pending; page = app.render()
+  assert.equal(app.nodes(page, n => n.type === 'select' && n.props['aria-label'] === 'Load limit')[0].props.value, '90')
+  assert.equal(app.nodes(page, n => n.props?.['data-action'] === 'save-routing')[0].props.disabled, false)
+})
+
+test('saved router value remains visible until refetch completes', async () => {
+  let resolveRefresh
+  const app = routerPage()
+  app.results.router.refetch = () => new Promise(resolve => { resolveRefresh = resolve })
+  let page = app.render()
+  app.nodes(page, n => n.type === 'switch' && n.props['aria-label'] === 'Router on')[0].props.onCheckedChange(false)
+  page = app.render()
+  const pending = app.nodes(page, n => n.props?.['data-action'] === 'save-router')[0].props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  page = app.render()
+  assert.equal(app.nodes(page, n => n.type === 'switch' && n.props['aria-label'] === 'Router on')[0].props.checked, false)
+  app.results.router.data.settings.enabled = false
+  resolveRefresh({ data: app.results.router.data }); await pending
+  assert.equal(app.nodes(app.render(), n => n.type === 'switch' && n.props['aria-label'] === 'Router on')[0].props.checked, false)
+})
+
+test('failed settings refetch retains the saved value and reports the failure', async () => {
+  const app = routerPage()
+  app.results.router.refetch = async () => ({ isError: true })
+  let page = app.render()
+  app.nodes(page, n => n.type === 'switch' && n.props['aria-label'] === 'Router on')[0].props.onCheckedChange(false)
+  page = app.render(); await app.nodes(page, n => n.props?.['data-action'] === 'save-router')[0].props.onClick()
+  page = app.render()
+  assert.equal(app.nodes(page, n => n.type === 'switch' && n.props['aria-label'] === 'Router on')[0].props.checked, false)
+  assert.match(app.text(page), /Unsaved changes/)
+  assert.ok(app.requests.some(r => r?.notify?.message?.includes('could not reload settings')))
+})
+
+test('missing heavyweight is not silently presented as Auto', () => {
+  const base = routerData()
+  const app = routerPage(routerData({ settings: { ...base.settings, ladder: false, heavyweight: 'anthropic:missing' } }))
+  app.slots[0] = 'delegation'
+  const page = app.render()
+  const heavyweight = app.nodes(page, n => n.type === 'select' && n.props['aria-label'] === 'Heavyweight')[0]
+  assert.equal(heavyweight.props.value, 'anthropic:missing')
+  assert.match(app.text(heavyweight), /missing.*not in saved candidates/i)
+})
 
 test('independent routing drafts save only their own changed fields', async () => {
   const app = routerPage(); app.slots[0] = 'delegation'

@@ -538,6 +538,7 @@ const CSS = `
 .harp-route-node{position:absolute;box-sizing:border-box;width:25%;min-height:90px;display:grid;align-content:center;gap:5px;padding:12px;background:var(--ui-bg-secondary);border:1px solid var(--ui-stroke-tertiary);border-radius:9px;transform:translateY(-50%);overflow-wrap:anywhere;font-size:.75rem}
 .harp-route-node:before,.harp-route-node:after{content:'';position:absolute;top:50%;width:8px;height:8px;border-radius:50%;background:var(--ui-bg-secondary);border:2px solid var(--ui-stroke-tertiary);transform:translateY(-50%)}
 .harp-route-node:before{left:-6px}.harp-route-node:after{right:-6px}.harp-route-node.active{border-color:#80c99c}.harp-route-node.active:before,.harp-route-node.active:after{border-color:#80c99c}
+.route-input:before,.route-pick:after{display:none}
 .route-input{left:0;top:50%}.route-local{left:36%;top:25%}.route-jev{left:36%;top:75%}.route-pick{left:75%;top:50%}
 .harp-route-node textarea{box-sizing:border-box;width:100%;resize:none;background:transparent;color:inherit;border:0;font:inherit}
 @media(prefers-reduced-motion:no-preference){.harp-workflow[data-decision] .harp-route-node{animation:harp-node-fade .28s ease-out both}@keyframes harp-node-fade{from{opacity:.5}to{opacity:1}}}
@@ -693,6 +694,12 @@ function RouterFlow({ decision }) {
     h('p', { className: 'harp-muted' }, 'The actual API call is not linked to this decision; the recommendation does not prove what ran.'))
 }
 
+function remainingDraft(current, saved) {
+  if (!current) return null
+  const pending = Object.fromEntries(Object.entries(current).filter(([key, value]) => !(key in saved) || saved[key] !== value))
+  return Object.keys(pending).length ? pending : null
+}
+
 function RouterView({ onAddKey }) {
   const query = useQuery({ queryKey: [ID, 'router'], queryFn: () => rest('/router'), refetchInterval: 30000 })
   const delegation = useQuery({ queryKey: [ID, 'delegation'], queryFn: () => rest('/delegation'), refetchInterval: 15000 })
@@ -709,7 +716,14 @@ function RouterView({ onAddKey }) {
   const setCand = (i, changes) => edit({ candidates: s.candidates.map((c, j) => (j === i ? { ...c, ...changes } : c)) })
   const move = (i, d) => { const list = [...s.candidates]; [list[i], list[i + d]] = [list[i + d], list[i]]; edit({ candidates: list }) }
   const act = async (name, fn) => { setBusy(name); try { await fn() } catch (e) { notify('error', `${name}: ${failure(e)}`) } finally { setBusy('') } }
-  const save = () => act('Save', async () => { await post('/router/settings', draft); setDraft(null); notify('success', 'Router saved.'); query.refetch() })
+  const save = () => act('Save', async () => {
+    const saved = draft
+    await post('/router/settings', saved)
+    const refreshed = await query.refetch()
+    if (refreshed?.isError) throw new Error('Saved, but could not reload settings; changes remain visible')
+    setDraft(current => remainingDraft(current, saved))
+    notify('success', 'Router saved.')
+  })
   const vote = (row, label) => act('Feedback', async () => { await post('/router/feedback', { id: row.id, label }); setFixing(null); notify('success', 'Learned.'); query.refetch() })
   const verify = row => act('Verify result', async () => {
     await post('/router/verify', { id: row.id })
@@ -807,7 +821,14 @@ function RoutingPanel({ showWeights, onWeightsShown }) {
   const edit = changes => setDraft({ ...draft, ...changes })
   const save = async () => {
     setSaving(true)
-    try { await post('/router/settings', draft); setDraft(null); notify('success', 'Routing saved.'); query.refetch() }
+    try {
+      const saved = draft
+      await post('/router/settings', saved)
+      const refreshed = await query.refetch()
+      if (refreshed?.isError) throw new Error('Saved, but could not reload settings; changes remain visible')
+      setDraft(current => remainingDraft(current, saved))
+      notify('success', 'Routing saved.')
+    }
     catch (error) { notify('error', `Save routing: ${failure(error)}`) }
     finally { setSaving(false) }
   }
@@ -815,8 +836,11 @@ function RoutingPanel({ showWeights, onWeightsShown }) {
     ? h(Pick, { value: HEAVYWEIGHT_PROVIDERS.includes((s.heavyweight || '').split(':')[0]) ? s.heavyweight.split(':')[0] : '', label: 'Heavyweight',
         options: [{ value: '', label: 'Auto by quota' }, ...HEAVYWEIGHT_PROVIDERS.map(p => ({ value: p, label: ROUTER_LABEL[p] || p }))],
         onChange: value => edit({ heavyweight: value }) })
-    : h(Pick, { value: s.candidates.some(c => candId(c) === s.heavyweight) ? s.heavyweight : '', label: 'Heavyweight',
-        options: [{ value: '', label: 'Auto by quota' }, ...s.candidates.map(c => ({ value: candId(c), label: `${ROUTER_LABEL[c.provider] || c.provider} · ${c.model}` }))],
+    : h(Pick, { value: s.heavyweight || '', label: 'Heavyweight',
+        options: [{ value: '', label: 'Auto by quota' },
+          ...(s.heavyweight && !s.candidates.some(c => candId(c) === s.heavyweight)
+            ? [{ value: s.heavyweight, label: `${s.heavyweight} · not in saved candidates` }] : []),
+          ...s.candidates.map(c => ({ value: candId(c), label: `${ROUTER_LABEL[c.provider] || c.provider} · ${c.model}` }))],
         onChange: value => edit({ heavyweight: value }) })
   return h('div', null,
     h(Section, { title: 'ROUTING' },

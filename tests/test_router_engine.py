@@ -44,6 +44,17 @@ class EngineTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_candidate_and_heavyweight_updates_cannot_leave_dangling_reference(self):
+        self.engine.save({"heavyweight": "anthropic:opus"})
+        with self.assertRaisesRegex(ValueError, "Heavyweight"):
+            self.engine.save({"candidates": [CANDS[1]]})
+        self.assertEqual(self.engine.settings()["candidates"], CANDS)
+        self.engine.save({"heavyweight": ""})
+        self.engine.save({"candidates": [CANDS[1]]})
+        with self.assertRaisesRegex(ValueError, "Heavyweight"):
+            self.engine.save({"heavyweight": "anthropic:opus"})
+        self.assertEqual(self.engine.settings()["heavyweight"], "")
+
     def test_key_state_is_cached_for_five_minutes(self):
         self.assertEqual(self.engine.jev_status()["state"], "ok")
         self.engine.jev_status()
