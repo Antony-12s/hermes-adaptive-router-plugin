@@ -872,7 +872,8 @@ test('recent-pick feedback controls share a single no-wrap row', () => {
   const row = app.nodes(table, n => n.props?.className === 'harp-picks-controls')[0]
   assert.ok(row, 'normal feedback controls use a shared row')
   assert.ok(app.nodes(row, n => n.type === 'button' && n.children.includes('Verify result')).length)
-  assert.ok(app.nodes(row, n => n.props?.['aria-label']?.startsWith('Right pick:')).length)
+  assert.ok(app.nodes(row, n => n.props?.['aria-label']?.startsWith('Right pick:') && n.children.includes('True')).length)
+  assert.equal(app.nodes(row, n => n.props?.name === 'thumbsup').length, 0)
   assert.ok(app.nodes(row, n => n.children?.includes('Wrong')).length)
   assert.match(source, /\.harp-picks-controls\{[^}]*display:flex;[^}]*flex-wrap:nowrap/)
 })

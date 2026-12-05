@@ -803,7 +803,7 @@ function RouterView({ onAddKey }) {
                       ? data.ladder.tiers.map(t => ({ value: String(t.tier), label: `${t.tier} ${t.name}` }))
                       : s.candidates.filter(c => candId(c) !== row.pick).map(c => ({ value: candId(c), label: shortId(candId(c)) })) })
                 : h('span', { className: 'harp-row-actions' },
-                    h(Button, { size: 'sm', variant: 'ghost', 'aria-label': `Right pick: ${row.text}`, onClick: () => vote(row, '') }, h(Codicon, { name: 'thumbsup', size: '0.8rem' })),
+                    h(Button, { size: 'sm', variant: 'ghost', 'aria-label': `Right pick: ${row.text}`, onClick: () => vote(row, '') }, 'True'),
                     h(Button, { size: 'sm', variant: 'ghost', 'aria-label': `Wrong pick: ${row.text}`, onClick: () => setFixing(row.id) }, 'Wrong')))] })) })
         : h('div', { className: 'harp-empty' }, data.recent.length ? 'No chat messages in the most recent decisions; background notices are hidden here.' : 'No messages routed yet.')))
 }
