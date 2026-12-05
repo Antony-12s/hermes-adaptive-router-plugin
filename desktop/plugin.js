@@ -457,6 +457,10 @@ const CSS = `
 .harp-section{display:flex;align-items:center;gap:6px;margin:16px 0 4px;font-size:.6875rem;font-weight:600;color:var(--ui-text-tertiary);text-transform:uppercase;letter-spacing:.04em}
 .harp-table-scroll{width:100%;overflow-x:auto}
 .harp-table{width:100%;border-collapse:collapse;font-size:.75rem}
+.harp-picks-table{table-layout:fixed;min-width:820px}
+.harp-picks-table th:nth-child(2){width:190px}.harp-picks-table th:nth-child(3){width:115px}.harp-picks-table th:nth-child(4){width:190px}.harp-picks-table th:nth-child(5){width:140px}
+.harp-picks-message,.harp-picks-model{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.harp-picks-table td:nth-child(3){white-space:nowrap}
 .harp-table th{text-align:left;font-weight:500;color:var(--ui-text-tertiary);font-size:.6875rem;padding:4px 8px;border-bottom:1px solid var(--ui-stroke-secondary);white-space:nowrap}
 .harp-table td,.harp-table tbody th{padding:6px 8px;border-bottom:1px solid var(--ui-stroke-tertiary);vertical-align:middle}
 .harp-table tbody th{text-align:left;font-weight:500;color:var(--ui-text-primary)}
@@ -597,8 +601,8 @@ function Pick({ value, options, onChange, label, wide, placeholder }) {
     ...opts.map(o => h('option', { key: String(o.value), value: o.value }, o.label)))
 }
 
-function Table({ label, headings, rows }) {
-  return h('div', { className: 'harp-table-scroll' }, h('table', { className: 'harp-table', 'aria-label': label },
+function Table({ label, headings, rows, className = '' }) {
+  return h('div', { className: 'harp-table-scroll' }, h('table', { className: `harp-table ${className}`, 'aria-label': label },
     h('thead', null, h('tr', null, ...headings.map(text => h('th', { key: text, scope: 'col' }, text)))),
     h('tbody', null, ...rows.map(({ key, cells }) => h('tr', { key }, ...cells.map((cell, index) =>
       h(index ? 'td' : 'th', { key: headings[index], scope: index ? undefined : 'row' }, cell)))))))
@@ -733,6 +737,7 @@ function RouterView({ onAddKey }) {
   const [cls, title, detail] = KEY_TEXT[data.jev.state] || KEY_TEXT.down
   const st = data.stats
   const selectedRoute = data.recent.find(row => String(row.id) === selectedDecision) || data.recent[0]
+  const recentPicks = data.recent.filter(row => !String(row.text || '').trimStart().startsWith('[ASYNC DELEGATION BATCH COMPLETE'))
   return h('div', null,
     h('div', { className: 'harp-tools' },
       h(Switch, { checked: s.enabled, 'aria-label': 'Router on', onCheckedChange: value => edit({ enabled: value }) }), 'Router',
@@ -776,10 +781,11 @@ function RouterView({ onAddKey }) {
         h(SummaryCard, { title: 'Jev calls today', value: `${data.jev_calls_today}`, detail: `daily cap ${s.jev_daily_cap}` }),
         h(SummaryCard, { title: 'Right when rated', value: st.rated ? `${Math.round(st.right / st.rated * 100)}%` : '–', detail: `${st.rated} rated` })),
       st.corrections.length ? h('div', { className: 'harp-tools' }, 'Corrections: ', st.corrections.map(c => `${shortId(c.from)} → ${tierText(c.to)} ×${c.times}`).join(' · ')) : null,
-      data.recent.length
-        ? h(Table, { label: 'Recent picks', headings: ['Message', 'Picked', 'By', 'Was on', ''], rows: data.recent.map(row => ({ key: row.id, cells: [
-            h('span', { className: 'harp-status' }, row.text),
-            `${shortId(row.pick)} · ${row.effort}`, decisionSource(row.by), row.current || '–',
+      recentPicks.length
+        ? h(Table, { label: 'Recent picks', className: 'harp-picks-table', headings: ['Message', 'Picked', 'By', 'Was on', ''], rows: recentPicks.map(row => ({ key: row.id, cells: [
+            h('span', { className: 'harp-status harp-picks-message', title: row.text }, row.text),
+            h('span', { className: 'harp-picks-model', title: `${row.pick} · ${row.effort}` }, `${shortId(row.pick)} · ${row.effort}`),
+            decisionSource(row.by), h('span', { className: 'harp-picks-model', title: row.current || '–' }, row.current || '–'),
             h('div', null,
               row.verified ? h('span', { className: 'harp-muted' }, 'Result verified')
                 : verifying === row.id
@@ -796,7 +802,7 @@ function RouterView({ onAddKey }) {
                 : h('span', { className: 'harp-row-actions' },
                     h(Button, { size: 'sm', variant: 'ghost', 'aria-label': `Right pick: ${row.text}`, onClick: () => vote(row, '') }, h(Codicon, { name: 'thumbsup', size: '0.8rem' })),
                     h(Button, { size: 'sm', variant: 'ghost', 'aria-label': `Wrong pick: ${row.text}`, onClick: () => setFixing(row.id) }, 'Wrong')))] })) })
-        : h('div', { className: 'harp-empty' }, 'No messages routed yet. Shadow mode records a pick for each new message.')))
+        : h('div', { className: 'harp-empty' }, data.recent.length ? 'No chat messages in the most recent decisions; background notices are hidden here.' : 'No messages routed yet.')))
 }
 
 function DelegatedResult({ result }) {

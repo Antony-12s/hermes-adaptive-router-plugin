@@ -832,6 +832,39 @@ test('expired message selection follows the latest available decision', () => {
   assert.equal(app.nodes(page, node => node.props?.['data-decision'] === 3).length, 1)
 })
 
+test('recent picks hides async completion notices but keeps real messages', () => {
+  const base = routerData().recent[0]
+  const app = routerPage(routerData({ recent: [
+    { ...base, id: 11, text: '[ASYNC DELEGATION BATCH COMPLETE — task-1] A background job finished' },
+    { ...base, id: 12, text: 'please inspect the async output' },
+    { ...base, id: 13, text: 'What does [ASYNC DELEGATION BATCH COMPLETE] mean?' }
+  ] }))
+  const page = app.render()
+  const table = app.nodes(page, n => n.type === 'table' && n.props['aria-label'] === 'Recent picks')[0]
+  const text = app.text(table)
+  assert.doesNotMatch(text, /task-1/)
+  assert.match(text, /please inspect the async output/)
+  assert.match(text, /What does \[ASYNC DELEGATION BATCH COMPLETE\] mean/)
+  assert.equal(app.nodes(page, n => n.type === 'option' && String(n.props.value) === '11').length, 1, 'other views retain all records')
+})
+
+test('recent picks explains when only background notices are available', () => {
+  const base = routerData().recent[0]
+  const app = routerPage(routerData({ recent: [{ ...base, text: '[ASYNC DELEGATION BATCH COMPLETE — x] done' }] }))
+  const page = app.render()
+  assert.match(app.text(page), /No chat messages in the most recent decisions; background notices are hidden here/)
+  assert.equal(app.nodes(page, n => n.type === 'table' && n.props['aria-label'] === 'Recent picks').length, 0)
+})
+
+test('recent picks has a constrained message column and readable model cells', () => {
+  const app = routerPage()
+  const page = app.render()
+  const table = app.nodes(page, n => n.type === 'table' && n.props['aria-label'] === 'Recent picks')[0]
+  assert.match(table.props.className, /harp-picks-table/)
+  assert.ok(app.nodes(table, n => n.props?.title === 'openai-codex:gpt-6-sol · medium').length)
+  assert.match(source, /\.harp-picks-table\s*\{[^}]*table-layout\s*:\s*fixed/)
+})
+
 test('diagram shows the router: key state, flow, candidates, load and learning', () => {
   const app = routerPage()
   const text = app.text(app.render())
