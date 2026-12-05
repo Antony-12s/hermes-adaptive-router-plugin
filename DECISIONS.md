@@ -39,3 +39,4 @@
 - Switching off the cost ladder maps a provider-only Heavyweight to that provider's first saved candidate; if none exists, reject the change rather than silently choosing a different provider. An explicitly supplied candidate is preserved.
 - Recent picks hides async delegation completion notices only in that table (the log and other views stay intact); its message column yields space to model and action columns, with a horizontal scroller for narrow panes.
 - Place Verify result, right and wrong feedback controls in one horizontal row; confirmation can expand separately.
+- Model review of Recent picks: one click sends the newest unrated messages (300 chars each, without their pick) to a chosen ladder model through Hermes call_llm and returns per-row proposals. Nothing is saved until the user ticks rows and applies; bare follow-ups and malformed answers are never rated.

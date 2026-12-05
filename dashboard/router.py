@@ -338,6 +338,13 @@ class Store:
             return [r[0][:200] for r in db.execute(
                 "SELECT text FROM samples WHERE label=? AND source IN ('user','verified') ORDER BY source='user' DESC, ts DESC LIMIT ?", (label, limit))]
 
+    def review_rows(self, limit):
+        """The newest `limit` real chat messages (background notices skipped), full stored text."""
+        with self._db() as db:
+            rows = db.execute("SELECT id, text, pick, effort, by, feedback FROM decisions"
+                              " WHERE text NOT LIKE '[ASYNC DELEGATION BATCH COMPLETE%' ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(zip(("id", "text", "pick", "effort", "by", "feedback"), r)) for r in rows]
+
     def recent(self, limit=20):
         with self._db() as db:
             rows = db.execute("SELECT id, ts, platform, text, pick, effort, by, confidence, moved_from, current,"

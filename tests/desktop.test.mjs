@@ -885,6 +885,70 @@ test('recent-pick feedback controls share a single no-wrap row', () => {
   assert.match(source, /\.harp-picks-controls\{[^}]*display:flex;[^}]*flex-wrap:nowrap/)
 })
 
+function ladderData(over = {}) {
+  const tiers = [['claude-haiku-5-5', 'gpt-6-luna'], ['claude-haiku-5-5', 'gpt-6-luna'], ['claude-sonnet-5-5', 'gpt-6.1-terra']]
+    .map(([a, c], tier) => ({ tier, name: ['trivial', 'easy', 'routine'][tier], anthropic: { model: a, effort: 'low', cost: 1 }, 'openai-codex': { model: c, effort: 'low', cost: 1 } }))
+  const base = routerData()
+  return routerData({ ladder: { tiers, modes: {}, efforts: [] }, recent: [
+    { ...base.recent[0], id: 21, text: 'rename a variable', pick: 'anthropic:claude-sonnet-5-5', effort: 'medium' },
+    { ...base.recent[0], id: 22, text: 'explain this query', pick: 'anthropic:claude-sonnet-5-5', effort: 'medium' },
+    { ...base.recent[0], id: 23, text: '1', by: 'followup' }], ...over })
+}
+const PROPOSALS = [
+  { id: 21, verdict: 'change', tier: 1, tier_name: 'easy', reason: 'tiny edit' },
+  { id: 22, verdict: 'right', tier: 2, tier_name: 'routine', reason: 'plain explanation' },
+  { id: 23, verdict: 'skip', reason: 'A bare reply has no context of its own.' }]
+const flush = () => new Promise(resolve => setImmediate(resolve))
+function reviewApp(rest, data = ladderData()) {
+  const app = fixture({ configured: false, usage: [] }, { rest })
+  app.results.router = { data, async refetch() { return {} } }
+  app.results.delegation = { data: { settings: { classifier: 'local', jobs: [] }, models: {}, latest: null }, refetch() {} }
+  app.slots[0] = 'diagram'
+  return app
+}
+const reviewTable = app => app.nodes(app.render(), n => n.type === 'table' && n.props['aria-label'] === 'Recent picks')[0]
+const reviewControl = (app, label) => app.nodes(app.render(), n => n.props?.['aria-label'] === label || (n.type === 'button' && app.text(n) === label))[0]
+
+test('model review is offered only with the cost ladder and defaults to the cheapest model', () => {
+  assert.equal(reviewControl(routerPage(), 'Review model'), undefined)
+  const app = routerPage(ladderData())
+  const model = reviewControl(app, 'Review model')
+  assert.equal(model.props.value, 'anthropic:claude-haiku-5-5')
+  assert.deepEqual(JSON.parse(JSON.stringify(app.nodes(model, n => n.type === 'option').map(n => n.props.value))),
+    ['anthropic:claude-haiku-5-5', 'openai-codex:gpt-6-luna', 'anthropic:claude-sonnet-5-5', 'openai-codex:gpt-6.1-terra'])
+  assert.ok(reviewControl(app, 'Review recent picks'))
+})
+
+test('review proposals show one choice per row and Apply posts exactly the ticked ones', async t => {
+  const replies = []
+  const app = reviewApp(path => { replies.push(path); return Promise.resolve(path === '/router/review' ? { model: 'm', proposals: PROPOSALS } : {}) })
+  t.after(app.dispose)
+  app.requests.length = 0
+  reviewControl(app, 'Review recent picks').props.onClick(); await flush()
+  assert.deepEqual(JSON.parse(JSON.stringify(app.requests.filter(r => r.path))), [{ path: '/router/review', method: 'POST', body: { model: 'anthropic:claude-haiku-5-5' }, timeoutMs: 180000 }])
+  const text = app.text(reviewTable(app))
+  assert.match(text, /Should be 1 · easy/)
+  assert.match(text, /True/)
+  assert.match(text, /Cannot judge/)
+  assert.equal(app.nodes(reviewTable(app), n => n.type === 'input' && n.props.type === 'checkbox').length, 2, 'skip rows are never selectable')
+  assert.ok(reviewControl(app, 'Apply 2 ratings'))
+  app.nodes(reviewTable(app), n => n.props?.['aria-label'] === 'Apply rating: explain this query')[0].props.onChange({ target: { checked: false } })
+  assert.ok(reviewControl(app, 'Apply 1 rating'))
+  assert.equal(replies.filter(p => p === '/router/feedback').length, 0, 'nothing saved before Apply')
+  app.requests.length = 0
+  reviewControl(app, 'Apply 1 rating').props.onClick(); await flush(); await flush()
+  assert.deepEqual(JSON.parse(JSON.stringify(app.requests.filter(r => r.path === '/router/feedback').map(r => r.body))), [{ id: 21, label: '1' }])
+  assert.doesNotMatch(app.text(reviewTable(app)), /Should be 1 · easy/, 'review is cleared after applying')
+})
+
+test('a failed review leaves the table untouched and says so', async t => {
+  const app = reviewApp(() => Promise.reject(new Error('The review model could not answer: boom')))
+  t.after(app.dispose)
+  reviewControl(app, 'Review recent picks').props.onClick(); await flush()
+  assert.ok(app.requests.some(r => r.notify?.kind === 'error' && /could not answer/.test(r.notify.message)))
+  assert.doesNotMatch(app.text(reviewTable(app)), /Should be|Cannot judge/)
+})
+
 test('recent picks has a constrained message column and readable model cells', () => {
   const app = routerPage()
   const page = app.render()

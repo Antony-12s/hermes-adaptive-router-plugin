@@ -795,6 +795,16 @@ def router_feedback(body: dict):
     return {"learned": correct}
 
 
+@router.post("/router/review")
+def router_review(body: dict):
+    try:
+        return _engine().review(str((body or {}).get("model") or ""))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except Exception as exc:  # noqa: BLE001 - the model call can fail in many ways; nothing was saved
+        raise HTTPException(502, f"The review model could not answer: {str(exc)[:160]}")
+
+
 @router.post("/router/verify")
 def router_verify(body: dict):
     try:

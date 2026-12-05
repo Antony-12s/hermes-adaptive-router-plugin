@@ -459,6 +459,8 @@ const CSS = `
 .harp-table{width:100%;border-collapse:collapse;font-size:.75rem}
 .harp-picks-table{table-layout:fixed;min-width:900px}
 .harp-picks-table th:nth-child(2){width:190px}.harp-picks-table th:nth-child(3){width:115px}.harp-picks-table th:nth-child(4){width:190px}.harp-picks-table th:nth-child(5){width:220px}
+.harp-review-cell{display:flex;flex-direction:column;gap:1px;min-width:0;font-size:.75rem}.harp-review-cell input{margin-right:6px;vertical-align:middle}
+.harp-review-right,.harp-review-change{font-weight:600}.harp-review-change{color:var(--ui-warning,#e0a458)}.harp-review-skip,.harp-review-rated{color:var(--ui-text-tertiary)}
 .harp-picks-controls{display:flex;align-items:center;flex-wrap:nowrap;gap:2px}
 .harp-picks-controls>button,.harp-picks-controls>.harp-row-actions{flex:none}
 .harp-picks-message,.harp-picks-model{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -715,6 +717,9 @@ function RouterView({ onAddKey }) {
   const [verifying, setVerifying] = useState(null)
   const [selectedDecision, setSelectedDecision] = useState('')
   const [replay, setReplay] = useState(0)
+  const [reviewModel, setReviewModel] = useState('')
+  const [review, setReview] = useState(null)
+  const [ticked, setTicked] = useState({})
   const data = query.data
   if (!data) return h(QueryState, { query, label: 'router' })
   const s = { ...data.settings, ...draft }
@@ -736,6 +741,33 @@ function RouterView({ onAddKey }) {
     setVerifying(null)
     await query.refetch()
   })
+  const reviewModels = data.ladder ? [...new Set(data.ladder.tiers.flatMap(t => HEAVYWEIGHT_PROVIDERS.map(p => `${p}:${t[p].model}`)))] : []
+  const reviewBy = reviewModel || reviewModels[0]
+  const proposalOf = id => (review || []).find(p => p.id === id)
+  const toApply = (review || []).filter(p => (p.verdict === 'right' || p.verdict === 'change') && ticked[p.id])
+  const runReview = () => act('Review', async () => {
+    const result = await post('/router/review', { model: reviewBy })
+    setReview(result.proposals)
+    setTicked(Object.fromEntries(result.proposals.filter(p => p.verdict === 'right' || p.verdict === 'change').map(p => [p.id, true])))
+  })
+  const applyReview = () => act('Apply ratings', async () => {
+    const done = []
+    try {
+      for (const p of toApply) { await post('/router/feedback', { id: p.id, label: p.verdict === 'right' ? '' : String(p.tier) }); done.push(p.id) }
+    } catch (error) { setReview(current => (current || []).filter(p => !done.includes(p.id))); throw error } finally { query.refetch() }
+    setReview(null); setTicked({})
+    notify('success', `Saved ${done.length} rating${done.length === 1 ? '' : 's'}.`)
+  })
+  const reviewCell = row => {
+    const p = proposalOf(row.id)
+    if (!p) return h('span', { className: 'harp-muted' }, '–')
+    const choice = { right: 'True', change: `Should be ${p.tier} · ${p.tier_name}`, rated: 'Already rated', skip: 'Cannot judge' }[p.verdict]
+    return h('label', { className: 'harp-review-cell', title: p.reason || undefined },
+      p.verdict === 'right' || p.verdict === 'change'
+        ? h('input', { type: 'checkbox', checked: !!ticked[p.id], 'aria-label': `Apply rating: ${row.text}`, onChange: event => setTicked({ ...ticked, [p.id]: event.target.checked }) }) : null,
+      h('span', { className: `harp-review-${p.verdict}` }, choice),
+      p.reason ? h('span', { className: 'harp-status harp-picks-model' }, p.reason) : null)
+  }
   const [cls, title, detail] = KEY_TEXT[data.jev.state] || KEY_TEXT.down
   const st = data.stats
   const selectedRoute = data.recent.find(row => String(row.id) === selectedDecision) || data.recent[0]
@@ -783,12 +815,20 @@ function RouterView({ onAddKey }) {
         h(SummaryCard, { title: 'Jev calls today', value: `${data.jev_calls_today}`, detail: `daily cap ${s.jev_daily_cap}` }),
         h(SummaryCard, { title: 'Right when rated', value: st.rated ? `${Math.round(st.right / st.rated * 100)}%` : '–', detail: `${st.rated} rated` })),
       st.corrections.length ? h('div', { className: 'harp-tools' }, 'Corrections: ', st.corrections.map(c => `${shortId(c.from)} → ${tierText(c.to)} ×${c.times}`).join(' · ')) : null,
+      data.ladder && recentPicks.length ? h('div', { className: 'harp-tools' },
+        h(Pick, { label: 'Review model', value: reviewBy, options: reviewModels.map(id => ({ value: id, label: shortId(id) })), onChange: setReviewModel }),
+        h(Button, { size: 'sm', variant: 'outline', disabled: !!busy, onClick: runReview }, busy === 'Review' ? 'Reviewing…' : 'Review recent picks'),
+        h('span', { className: 'harp-muted' }, 'One request to the chosen model. Nothing is saved until you apply.'),
+        h('span', { className: 'harp-grow' }),
+        review && h(Button, { size: 'sm', variant: 'ghost', disabled: !!busy, onClick: () => { setReview(null); setTicked({}) } }, 'Dismiss'),
+        review && h(Button, { size: 'sm', disabled: !!busy || !toApply.length, onClick: applyReview }, `Apply ${toApply.length} rating${toApply.length === 1 ? '' : 's'}`)) : null,
       recentPicks.length
-        ? h(Table, { label: 'Recent picks', className: 'harp-picks-table', headings: ['Message', 'Recommended model', 'Decided by', 'Model in use', ''], rows: recentPicks.map(row => ({ key: row.id, cells: [
+        ? h(Table, { label: 'Recent picks', className: 'harp-picks-table', headings: ['Message', 'Recommended model', 'Decided by', 'Model in use', ...(review ? ['Model review'] : []), ''], rows: recentPicks.map(row => ({ key: row.id, cells: [
             h('span', { className: 'harp-status harp-picks-message', title: row.text }, row.text),
             h('span', { className: 'harp-picks-model', title: `${row.pick} · ${row.effort}` }, `${shortId(row.pick)} · ${row.effort}`),
             h('span', { className: 'harp-picks-model', title: decisionSource(row.by) }, decisionSource(row.by)),
             h('span', { className: 'harp-picks-model', title: row.current || '–' }, row.current || '–'),
+            ...(review ? [reviewCell(row)] : []),
             h('div', { className: verifying === row.id ? 'harp-picks-confirm' : 'harp-picks-controls' },
               row.verified ? h('span', { className: 'harp-muted' }, 'Result verified')
                 : verifying === row.id
