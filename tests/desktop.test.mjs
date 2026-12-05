@@ -797,7 +797,7 @@ test('workflow shows separate deciders without inventing the unrecorded route', 
 test('a follow-up does not falsely highlight Local or Jev', () => {
   const app = routerPage(routerData({ recent: [{ id: 9, text: 'ok', pick: 'anthropic:opus', by: 'followup', applied: 1 }] }))
   const page = app.render()
-  assert.match(app.text(page), /Previous decision · follow-up/)
+  assert.match(app.text(page), /Follow-up \(reused\)/)
   assert.match(app.text(page), /Apply setting on/)
   assert.equal(app.nodes(page, node => node.type === 'path' && node.props.className === 'active').length, 0)
 })
@@ -856,11 +856,18 @@ test('recent picks explains when only background notices are available', () => {
   assert.equal(app.nodes(page, n => n.type === 'table' && n.props['aria-label'] === 'Recent picks').length, 0)
 })
 
+test('recent picks uses plain formal column headings', () => {
+  const app = routerPage()
+  const table = app.nodes(app.render(), n => n.type === 'table' && n.props['aria-label'] === 'Recent picks')[0]
+  const headings = app.nodes(table, n => n.type === 'th').map(n => app.text(n))
+  assert.deepEqual(headings.slice(0, 4), ['Message', 'Recommended model', 'Decided by', 'Model in use'])
+})
+
 test('recent picks keeps long decision-source labels inside their column', () => {
   const base = routerData().recent[0]
   const app = routerPage(routerData({ recent: [{ ...base, by: 'followup' }] }))
   const table = app.nodes(app.render(), n => n.type === 'table' && n.props['aria-label'] === 'Recent picks')[0]
-  const sourceLabel = app.nodes(table, n => n.props?.title === 'Previous decision · follow-up')[0]
+  const sourceLabel = app.nodes(table, n => n.props?.title === 'Follow-up (reused)')[0]
   assert.ok(sourceLabel)
   assert.match(sourceLabel.props.className, /harp-picks-model/)
 })

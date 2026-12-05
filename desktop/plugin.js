@@ -669,7 +669,7 @@ function LadderView({ ladder, mode }) {
 }
 
 function decisionSource(by) {
-  return ({ local: 'Local Learner', jev: 'Jev', 'local-capped': 'Local Learner · capped', followup: 'Previous decision · follow-up' })[by] || 'Unknown'
+  return ({ local: 'Local Learner', jev: 'Jev', 'local-capped': 'Local Learner · capped', followup: 'Follow-up (reused)' })[by] || 'Unknown'
 }
 
 function RouterFlow({ decision }) {
@@ -784,7 +784,7 @@ function RouterView({ onAddKey }) {
         h(SummaryCard, { title: 'Right when rated', value: st.rated ? `${Math.round(st.right / st.rated * 100)}%` : '–', detail: `${st.rated} rated` })),
       st.corrections.length ? h('div', { className: 'harp-tools' }, 'Corrections: ', st.corrections.map(c => `${shortId(c.from)} → ${tierText(c.to)} ×${c.times}`).join(' · ')) : null,
       recentPicks.length
-        ? h(Table, { label: 'Recent picks', className: 'harp-picks-table', headings: ['Message', 'Picked', 'By', 'Was on', ''], rows: recentPicks.map(row => ({ key: row.id, cells: [
+        ? h(Table, { label: 'Recent picks', className: 'harp-picks-table', headings: ['Message', 'Recommended model', 'Decided by', 'Model in use', ''], rows: recentPicks.map(row => ({ key: row.id, cells: [
             h('span', { className: 'harp-status harp-picks-message', title: row.text }, row.text),
             h('span', { className: 'harp-picks-model', title: `${row.pick} · ${row.effort}` }, `${shortId(row.pick)} · ${row.effort}`),
             h('span', { className: 'harp-picks-model', title: decisionSource(row.by) }, decisionSource(row.by)),
