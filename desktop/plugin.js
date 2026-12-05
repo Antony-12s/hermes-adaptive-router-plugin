@@ -785,7 +785,8 @@ function RouterView({ onAddKey }) {
         ? h(Table, { label: 'Recent picks', className: 'harp-picks-table', headings: ['Message', 'Picked', 'By', 'Was on', ''], rows: recentPicks.map(row => ({ key: row.id, cells: [
             h('span', { className: 'harp-status harp-picks-message', title: row.text }, row.text),
             h('span', { className: 'harp-picks-model', title: `${row.pick} · ${row.effort}` }, `${shortId(row.pick)} · ${row.effort}`),
-            decisionSource(row.by), h('span', { className: 'harp-picks-model', title: row.current || '–' }, row.current || '–'),
+            h('span', { className: 'harp-picks-model', title: decisionSource(row.by) }, decisionSource(row.by)),
+            h('span', { className: 'harp-picks-model', title: row.current || '–' }, row.current || '–'),
             h('div', null,
               row.verified ? h('span', { className: 'harp-muted' }, 'Result verified')
                 : verifying === row.id

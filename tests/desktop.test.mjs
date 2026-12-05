@@ -856,6 +856,15 @@ test('recent picks explains when only background notices are available', () => {
   assert.equal(app.nodes(page, n => n.type === 'table' && n.props['aria-label'] === 'Recent picks').length, 0)
 })
 
+test('recent picks keeps long decision-source labels inside their column', () => {
+  const base = routerData().recent[0]
+  const app = routerPage(routerData({ recent: [{ ...base, by: 'followup' }] }))
+  const table = app.nodes(app.render(), n => n.type === 'table' && n.props['aria-label'] === 'Recent picks')[0]
+  const sourceLabel = app.nodes(table, n => n.props?.title === 'Previous decision · follow-up')[0]
+  assert.ok(sourceLabel)
+  assert.match(sourceLabel.props.className, /harp-picks-model/)
+})
+
 test('recent picks has a constrained message column and readable model cells', () => {
   const app = routerPage()
   const page = app.render()
