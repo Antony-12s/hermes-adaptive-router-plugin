@@ -865,6 +865,18 @@ test('recent picks keeps long decision-source labels inside their column', () =>
   assert.match(sourceLabel.props.className, /harp-picks-model/)
 })
 
+test('recent-pick feedback controls share a single no-wrap row', () => {
+  const app = routerPage()
+  const page = app.render()
+  const table = app.nodes(page, n => n.type === 'table' && n.props['aria-label'] === 'Recent picks')[0]
+  const row = app.nodes(table, n => n.props?.className === 'harp-picks-controls')[0]
+  assert.ok(row, 'normal feedback controls use a shared row')
+  assert.ok(app.nodes(row, n => n.type === 'button' && n.children.includes('Verify result')).length)
+  assert.ok(app.nodes(row, n => n.props?.['aria-label']?.startsWith('Right pick:')).length)
+  assert.ok(app.nodes(row, n => n.children?.includes('Wrong')).length)
+  assert.match(source, /\.harp-picks-controls\{[^}]*display:flex;[^}]*flex-wrap:nowrap/)
+})
+
 test('recent picks has a constrained message column and readable model cells', () => {
   const app = routerPage()
   const page = app.render()

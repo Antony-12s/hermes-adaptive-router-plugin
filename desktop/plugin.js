@@ -457,8 +457,10 @@ const CSS = `
 .harp-section{display:flex;align-items:center;gap:6px;margin:16px 0 4px;font-size:.6875rem;font-weight:600;color:var(--ui-text-tertiary);text-transform:uppercase;letter-spacing:.04em}
 .harp-table-scroll{width:100%;overflow-x:auto}
 .harp-table{width:100%;border-collapse:collapse;font-size:.75rem}
-.harp-picks-table{table-layout:fixed;min-width:820px}
-.harp-picks-table th:nth-child(2){width:190px}.harp-picks-table th:nth-child(3){width:115px}.harp-picks-table th:nth-child(4){width:190px}.harp-picks-table th:nth-child(5){width:140px}
+.harp-picks-table{table-layout:fixed;min-width:900px}
+.harp-picks-table th:nth-child(2){width:190px}.harp-picks-table th:nth-child(3){width:115px}.harp-picks-table th:nth-child(4){width:190px}.harp-picks-table th:nth-child(5){width:220px}
+.harp-picks-controls{display:flex;align-items:center;flex-wrap:nowrap;gap:2px}
+.harp-picks-controls>button,.harp-picks-controls>.harp-row-actions{flex:none}
 .harp-picks-message,.harp-picks-model{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .harp-picks-table td:nth-child(3){white-space:nowrap}
 .harp-table th{text-align:left;font-weight:500;color:var(--ui-text-tertiary);font-size:.6875rem;padding:4px 8px;border-bottom:1px solid var(--ui-stroke-secondary);white-space:nowrap}
@@ -787,7 +789,7 @@ function RouterView({ onAddKey }) {
             h('span', { className: 'harp-picks-model', title: `${row.pick} · ${row.effort}` }, `${shortId(row.pick)} · ${row.effort}`),
             h('span', { className: 'harp-picks-model', title: decisionSource(row.by) }, decisionSource(row.by)),
             h('span', { className: 'harp-picks-model', title: row.current || '–' }, row.current || '–'),
-            h('div', null,
+            h('div', { className: verifying === row.id ? 'harp-picks-confirm' : 'harp-picks-controls' },
               row.verified ? h('span', { className: 'harp-muted' }, 'Result verified')
                 : verifying === row.id
                   ? h('div', null, 'Did this model handle the task and pass your checks? HARP can share verified examples with Jev when enabled.',
