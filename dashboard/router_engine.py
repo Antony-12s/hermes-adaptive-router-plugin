@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 try:
-    from . import ladder, router, typesafe
+    from . import ladder, review, router, typesafe
 except ImportError:  # loaded by file path (plugin_api's _sibling) or as a top-level test module
     import importlib.util as _util
     import sys as _sys
@@ -23,7 +23,7 @@ except ImportError:  # loaded by file path (plugin_api's _sibling) or as a top-l
             spec.loader.exec_module(module)
         return _sys.modules[key]
 
-    ladder, router, typesafe = _load("ladder"), _load("router"), _load("typesafe")
+    ladder, review, router, typesafe = _load("ladder"), _load("review"), _load("router"), _load("typesafe")
 
 KEY_RECHECK = 300          # seconds between Jev key checks
 LOAD_MAX_AGE = 3600        # usage readings older than this do not count as load
@@ -42,12 +42,14 @@ def ladder_table():
 
 
 class Engine:
-    def __init__(self, home, jev_entries=lambda: [], check=typesafe.check, ask=typesafe.system_one, clock=time.time):
+    def __init__(self, home, jev_entries=lambda: [], check=typesafe.check, ask=typesafe.system_one, clock=time.time,
+                 converse=None):
         self.home = Path(home)
         self.settings_path = self.home / "harp-router.json"
         self.load_path = self.home / "harp-load.json"
         self.store = router.Store(self.home / "harp-router.sqlite3")
         self._jev_entries, self._check, self._ask, self._clock = jev_entries, check, ask, clock
+        self._converse = converse or review.ask_hermes
         self._key = None
         self._learner = (None, None, None)
         self._lock = threading.Lock()
@@ -58,7 +60,19 @@ class Engine:
 
     def save(self, changes):
         with self._lock:
-            return router.save_settings(self.settings_path, {**self.settings(), **changes})
+            previous = self.settings()
+            settings = router.validate({**previous, **changes})
+            if (previous["ladder"] and changes.get("ladder") is False
+                    and "heavyweight" not in changes and settings["heavyweight"] in ladder.RUNGS):
+                provider = settings["heavyweight"]
+                candidate = next((c for c in settings["candidates"] if c["provider"] == provider), None)
+                if candidate:
+                    settings["heavyweight"] = router.candidate_id(candidate)
+            if (not settings["ladder"] and {"candidates", "heavyweight", "ladder"} & changes.keys()
+                    and settings["heavyweight"]
+                    and settings["heavyweight"] not in {router.candidate_id(c) for c in settings["candidates"]}):
+                raise ValueError("Heavyweight must match a saved candidate. Save a valid heavyweight or select Auto first.")
+            return router.save_settings(self.settings_path, settings)
 
     def set_anthropic_display_plan(self, account_id, plan):
         if plan is not None and plan not in router.ANTHROPIC_DISPLAY_PLANS:
@@ -165,6 +179,37 @@ class Engine:
         row = self.store.decision(decision_id)
         tier = ladder.tier_of_label(label) if label else ladder.tier_of_route(row["pick"].split(":", 1)[-1], row["effort"])
         return self.store.feedback(decision_id, label, sample_label=str(tier))
+
+    def review(self, model_id):
+        """Have `model_id` (provider:model, a ladder model) judge the newest unrated messages. Saves nothing."""
+        provider, _, model = (model_id or "").partition(":")
+        if not self.settings()["ladder"]:
+            raise ValueError("Model review needs the cost ladder to be on.")
+        if ladder.tier_of_model(model) is None:
+            raise ValueError("Pick a model from the ladder to do the review.")
+        rows, proposals, ask = self.store.review_rows(review.LIMIT), {}, []
+        for row in rows:
+            if row["feedback"] is not None:
+                proposals[row["id"]] = {"verdict": "rated", "reason": ""}
+            elif row["by"] == "followup":
+                proposals[row["id"]] = {"verdict": "skip", "reason": review.FOLLOWUP_REASON}
+            else:
+                ask.append(row)
+        found = {}
+        if ask:
+            reply = self._converse(provider, model, review.messages(ask, ladder.TIER_HINTS))
+            found = review.parse(reply, {row["id"] for row in ask}, len(ladder.TIERS) - 1)
+        for row in ask:
+            sent = ladder.tier_of_route(row["pick"].split(":", 1)[-1], row["effort"])
+            if row["id"] not in found:
+                proposals[row["id"]] = {"verdict": "skip", "reason": review.NO_ANSWER_REASON}
+            elif sent is None:
+                proposals[row["id"]] = {"verdict": "skip", "reason": review.OUTSIDE_REASON}
+            else:
+                tier, reason = found[row["id"]]
+                proposals[row["id"]] = {"verdict": "right" if tier == sent else "change", "tier": tier,
+                                        "tier_name": ladder.TIERS[tier], "reason": reason}
+        return {"model": model_id, "proposals": [{"id": row["id"], **proposals[row["id"]]} for row in rows]}
 
     def verify(self, decision_id):
         if not self.settings()["ladder"]:

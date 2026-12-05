@@ -58,13 +58,13 @@ function fixture(usage, session = {}) {
       return kind === 'usage' ? results[1] : kind === 'accounts' ? (results.accountsByProvider?.[options.queryKey[2]] || results[0]) : (results[kind] || { data: undefined })
     },
     Switch: props => ({ type: 'switch', props, children: [] }),
-    useState: initial => { const slot = index++; return [slots[slot] ?? initial, value => { slots[slot] = value }] },
+    useState: initial => { const slot = index++; return [slots[slot] ?? initial, value => { slots[slot] = typeof value === 'function' ? value(slots[slot] ?? initial) : value }] },
     h: (type, props, ...children) => ({ type, props: props || {}, children }),
     console
   }
   vm.runInNewContext(source, sandbox, { filename: 'desktop/plugin.js' })
   const registrations = []
-  sandbox.plugin.register({ rest: (path, options) => { requests.push(options ? { path, ...options } : path); return Promise.resolve({ changed: false, results: [], message: 'ok' }) }, os: {}, onDispose(fn) { dispose.push(fn) }, onEvent(name, fn) { if (name === 'plugin.harp.quota') quotaEvent = fn }, registerMany: entries => registrations.push(...entries) })
+  sandbox.plugin.register({ rest: (path, options) => { requests.push(options ? { path, ...options } : path); return session.rest ? session.rest(path, options) : Promise.resolve({ changed: false, results: [], message: 'ok' }) }, os: {}, onDispose(fn) { dispose.push(fn) }, onEvent(name, fn) { if (name === 'plugin.harp.quota') quotaEvent = fn }, registerMany: entries => registrations.push(...entries) })
   function expand(node) {
     if (Array.isArray(node)) return node.map(expand)
     if (node == null || typeof node !== 'object') return node
@@ -191,7 +191,6 @@ test('Delegation saves a manual work route and Diagram shows the Hermes result',
   const request = app.requests.find(item => item.path === '/delegation' && item.method === 'POST')
   assert.equal(request.body.jobs[0].model, 'gpt-6-sol')
   assert.equal(request.body.jobs[0].effort, 'high')
-  button(app, app.render(), 'Diagram').props.onClick()
   assert.match(app.text(app.render()), /LATEST HERMES DELEGATION.*Review PR.*Manual/)
 })
 
@@ -309,7 +308,7 @@ test('Quota pane shows two independent limits per account with bar and ring view
   app.slots[0] = 'summary'
   button(app, app.render(), 'Settings').props.onClick()
   const settings = app.render()
-  assert.match(app.text(settings), /Provider weights.*Delegation.*Diagram.*Copy into a new Hermes chat/)
+  assert.match(app.text(settings), /Provider weights.*Delegation.*Copy into a new Hermes chat/)
   const style = app.nodes(settings, node => node.type === 'select' && node.props.value === 'bar')[0]
   style.props.onChange({ target: { value: 'ring' } })
   const rings = app.nodes(app.renderQuota('quota-pane'), node => node.props?.role === 'meter')
@@ -611,12 +610,12 @@ test('top row picks Diagram or a provider; the second row holds the five views',
   const app = fixture({ configured: false, usage: [] })
   const page = app.render()
   const groups = JSON.parse(JSON.stringify(app.nodes(page, n => n.props?.role === 'group').map(g => g.children.map(b => b.children[0]))))
-  assert.deepEqual(groups[0], ['Summary', 'Diagram', 'Delegation', 'Type-safe', 'Anthropic', 'Codex', 'API key', 'Settings'])
+  assert.deepEqual(groups[0], ['Summary', 'Delegation', 'Type-safe', 'Anthropic', 'Codex', 'API key', 'Settings'])
   assert.deepEqual(groups[1], ['Accounts & usage', 'Activity', 'Report', 'Health', 'Alerts'])
   app.results.router = { data: routerData(), refetch() {} }
-  tab(app, 'Diagram').props.onClick()
+  tab(app, 'Delegation').props.onClick()
   const diagram = app.render()
-  assert.match(app.text(diagram), /Jev Thinking/)
+  assert.match(app.text(diagram), /Local Learner.*Jev/)
   assert.equal(app.nodes(diagram, n => n.props?.role === 'group' && app.text(n).includes('Activity')).length, 0)
   assert.equal(app.nodes(diagram, n => n.type === 'button' && n.children.includes('Add account')).length, 0)
   tab(app, 'Codex').props.onClick()
@@ -688,10 +687,281 @@ function routerPage(data = routerData()) {
   return app
 }
 
+test('edits made during router save stay pending after the request completes', async () => {
+  let resolveSave
+  const deferred = new Promise(resolve => { resolveSave = resolve })
+  const app = fixture({}, { rest: (path) => path === '/router/settings' ? deferred : Promise.resolve({}) })
+  app.slots[0] = 'diagram'
+  app.results.router = { data: routerData(), refetch() { this.data.settings.enabled = false } }
+  let page = app.render()
+  app.nodes(page, n => n.type === 'switch' && n.props['aria-label'] === 'Router on')[0].props.onCheckedChange(false)
+  page = app.render()
+  const pending = app.nodes(page, n => n.props?.['data-action'] === 'save-router')[0].props.onClick()
+  page = app.render(); button(app, page, 'Apply on the same provider').props.onClick()
+  resolveSave({}); await pending
+  page = app.render()
+  assert.match(app.text(page), /Unsaved changes/)
+  assert.equal(app.nodes(page, n => n.type === 'button' && n.children.includes('Apply on the same provider'))[0].props['aria-pressed'], true)
+})
+
+test('edits made during routing save remain pending', async () => {
+  let resolveSave
+  const deferred = new Promise(resolve => { resolveSave = resolve })
+  const app = fixture({}, { rest: path => path === '/router/settings' ? deferred : Promise.resolve({}) })
+  app.slots[0] = 'delegation'
+  app.results.router = { data: routerData(), refetch() { this.data.settings.mode = 'best' } }
+  app.results.delegation = { data: { settings: { classifier: 'local', jobs: [] }, models: {}, latest: null }, refetch() {} }
+  button(app, app.render(), 'Best').props.onClick()
+  let page = app.render()
+  const pending = app.nodes(page, n => n.props?.['data-action'] === 'save-routing')[0].props.onClick()
+  page = app.render(); app.nodes(page, n => n.type === 'select' && n.props['aria-label'] === 'Load limit')[0].props.onChange({ target: { value: '90' } })
+  resolveSave({}); await pending; page = app.render()
+  assert.equal(app.nodes(page, n => n.type === 'select' && n.props['aria-label'] === 'Load limit')[0].props.value, '90')
+  assert.equal(app.nodes(page, n => n.props?.['data-action'] === 'save-routing')[0].props.disabled, false)
+})
+
+test('saved router value remains visible until refetch completes', async () => {
+  let resolveRefresh
+  const app = routerPage()
+  app.results.router.refetch = () => new Promise(resolve => { resolveRefresh = resolve })
+  let page = app.render()
+  app.nodes(page, n => n.type === 'switch' && n.props['aria-label'] === 'Router on')[0].props.onCheckedChange(false)
+  page = app.render()
+  const pending = app.nodes(page, n => n.props?.['data-action'] === 'save-router')[0].props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  page = app.render()
+  assert.equal(app.nodes(page, n => n.type === 'switch' && n.props['aria-label'] === 'Router on')[0].props.checked, false)
+  app.results.router.data.settings.enabled = false
+  resolveRefresh({ data: app.results.router.data }); await pending
+  assert.equal(app.nodes(app.render(), n => n.type === 'switch' && n.props['aria-label'] === 'Router on')[0].props.checked, false)
+})
+
+test('failed settings refetch retains the saved value and reports the failure', async () => {
+  const app = routerPage()
+  app.results.router.refetch = async () => ({ isError: true })
+  let page = app.render()
+  app.nodes(page, n => n.type === 'switch' && n.props['aria-label'] === 'Router on')[0].props.onCheckedChange(false)
+  page = app.render(); await app.nodes(page, n => n.props?.['data-action'] === 'save-router')[0].props.onClick()
+  page = app.render()
+  assert.equal(app.nodes(page, n => n.type === 'switch' && n.props['aria-label'] === 'Router on')[0].props.checked, false)
+  assert.match(app.text(page), /Unsaved changes/)
+  assert.ok(app.requests.some(r => r?.notify?.message?.includes('could not reload settings')))
+})
+
+test('missing heavyweight is not silently presented as Auto', () => {
+  const base = routerData()
+  const app = routerPage(routerData({ settings: { ...base.settings, ladder: false, heavyweight: 'anthropic:missing' } }))
+  app.slots[0] = 'delegation'
+  const page = app.render()
+  const heavyweight = app.nodes(page, n => n.type === 'select' && n.props['aria-label'] === 'Heavyweight')[0]
+  assert.equal(heavyweight.props.value, 'anthropic:missing')
+  assert.match(app.text(heavyweight), /missing.*not in saved candidates/i)
+})
+
+test('independent routing drafts save only their own changed fields', async () => {
+  const app = routerPage(); app.slots[0] = 'delegation'
+  let page = app.render()
+  app.nodes(page, node => node.type === 'switch' && node.props['aria-label'] === 'Router on')[0].props.onCheckedChange(false)
+  page = app.render(); button(app, page, 'Best').props.onClick()
+  page = app.render(); await app.nodes(page, node => node.props?.['data-action'] === 'save-router')[0].props.onClick()
+  page = app.render(); await app.nodes(page, node => node.props?.['data-action'] === 'save-routing')[0].props.onClick()
+  const writes = app.requests.filter(request => request?.path === '/router/settings')
+  assert.deepEqual(JSON.parse(JSON.stringify(writes.map(write => write.body))), [{ enabled: false }, { mode: 'best' }])
+  assert.deepEqual({ ...routerData().settings, ...writes[0].body, ...writes[1].body }.enabled, false)
+})
+
+test('Delegation includes the workflow and routing controls in one page', () => {
+  const app = routerPage()
+  app.slots[0] = 'delegation'
+  const page = app.render()
+  const text = app.text(page)
+  assert.match(text, /LATEST ROUTED MESSAGE/)
+  assert.match(text, /HERMES DELEGATION/)
+  assert.match(text, /WHAT IT LEARNED/)
+  const navigation = app.nodes(page, n => n.props?.role === 'group')[0]
+  assert.doesNotMatch(app.text(navigation), /Diagram/)
+})
+
+test('workflow shows separate deciders without inventing the unrecorded route', () => {
+  const app = routerPage(routerData({ recent: [{ id: 7, text: 'hello', pick: 'anthropic:claude-sonnet-5', effort: 'medium', by: 'local', applied: 0 }] }))
+  const page = app.render()
+  const text = app.text(page)
+  assert.match(text, /Local Learner/)
+  assert.match(text, /Jev/)
+  assert.match(text, /Jev call not confirmed/)
+  assert.match(text, /Apply setting off/)
+  assert.doesNotMatch(text, /Shadow recommendation/)
+  assert.ok(app.nodes(page, node => node.type === 'path').length >= 4)
+})
+
+test('a follow-up does not falsely highlight Local or Jev', () => {
+  const app = routerPage(routerData({ recent: [{ id: 9, text: 'ok', pick: 'anthropic:opus', by: 'followup', applied: 1 }] }))
+  const page = app.render()
+  assert.match(app.text(page), /Follow-up \(reused\)/)
+  assert.match(app.text(page), /Apply setting on/)
+  assert.equal(app.nodes(page, node => node.type === 'path' && node.props.className === 'active').length, 0)
+})
+
+test('choosing a recent decision updates the route', () => {
+  const app = routerPage(routerData({ recent: [
+    { id: 1, text: 'one', pick: 'anthropic:opus', by: 'local' },
+    { id: 2, text: 'two', pick: 'openai-codex:gpt', by: 'jev' }
+  ] }))
+  let page = app.render()
+  const picker = app.nodes(page, node => node.type === 'select' && node.props['aria-label'] === 'Routed message')[0]
+  picker.props.onChange({ target: { value: '2' } })
+  page = app.render()
+  assert.equal(app.nodes(page, node => node.props?.['data-decision'] === 2).length, 1)
+  assert.equal(app.nodes(page, node => node.type === 'path' && node.props.className === 'active').length, 2)
+})
+
+test('expired message selection follows the latest available decision', () => {
+  const app = routerPage(routerData({ recent: [
+    { id: 1, text: 'one', pick: 'anthropic:opus', by: 'local' },
+    { id: 2, text: 'two', pick: 'openai-codex:gpt', by: 'jev' }
+  ] }))
+  let page = app.render()
+  app.nodes(page, node => node.type === 'select' && node.props['aria-label'] === 'Routed message')[0].props.onChange({ target: { value: '2' } })
+  app.results.router.data.recent = [
+    { id: 3, text: 'three', pick: 'anthropic:opus', by: 'local' },
+    { id: 1, text: 'one', pick: 'anthropic:opus', by: 'local' }
+  ]
+  page = app.render()
+  const picker = app.nodes(page, node => node.type === 'select' && node.props['aria-label'] === 'Routed message')[0]
+  assert.equal(picker.props.value, '3')
+  assert.equal(app.nodes(page, node => node.props?.['data-decision'] === 3).length, 1)
+})
+
+test('recent picks hides async completion notices but keeps real messages', () => {
+  const base = routerData().recent[0]
+  const app = routerPage(routerData({ recent: [
+    { ...base, id: 11, text: '[ASYNC DELEGATION BATCH COMPLETE — task-1] A background job finished' },
+    { ...base, id: 12, text: 'please inspect the async output' },
+    { ...base, id: 13, text: 'What does [ASYNC DELEGATION BATCH COMPLETE] mean?' }
+  ] }))
+  const page = app.render()
+  const table = app.nodes(page, n => n.type === 'table' && n.props['aria-label'] === 'Recent picks')[0]
+  const text = app.text(table)
+  assert.doesNotMatch(text, /task-1/)
+  assert.match(text, /please inspect the async output/)
+  assert.match(text, /What does \[ASYNC DELEGATION BATCH COMPLETE\] mean/)
+  assert.equal(app.nodes(page, n => n.type === 'option' && String(n.props.value) === '11').length, 1, 'other views retain all records')
+})
+
+test('recent picks explains when only background notices are available', () => {
+  const base = routerData().recent[0]
+  const app = routerPage(routerData({ recent: [{ ...base, text: '[ASYNC DELEGATION BATCH COMPLETE — x] done' }] }))
+  const page = app.render()
+  assert.match(app.text(page), /No chat messages in the most recent decisions; background notices are hidden here/)
+  assert.equal(app.nodes(page, n => n.type === 'table' && n.props['aria-label'] === 'Recent picks').length, 0)
+})
+
+test('recent picks uses plain formal column headings', () => {
+  const app = routerPage()
+  const table = app.nodes(app.render(), n => n.type === 'table' && n.props['aria-label'] === 'Recent picks')[0]
+  const headings = app.nodes(table, n => n.type === 'th').map(n => app.text(n))
+  assert.deepEqual(headings.slice(0, 4), ['Message', 'Recommended model', 'Decided by', 'Model in use'])
+})
+
+test('recent picks keeps long decision-source labels inside their column', () => {
+  const base = routerData().recent[0]
+  const app = routerPage(routerData({ recent: [{ ...base, by: 'followup' }] }))
+  const table = app.nodes(app.render(), n => n.type === 'table' && n.props['aria-label'] === 'Recent picks')[0]
+  const sourceLabel = app.nodes(table, n => n.props?.title === 'Follow-up (reused)')[0]
+  assert.ok(sourceLabel)
+  assert.match(sourceLabel.props.className, /harp-picks-model/)
+})
+
+test('recent-pick feedback controls share a single no-wrap row', () => {
+  const app = routerPage()
+  const page = app.render()
+  const table = app.nodes(page, n => n.type === 'table' && n.props['aria-label'] === 'Recent picks')[0]
+  const row = app.nodes(table, n => n.props?.className === 'harp-picks-controls')[0]
+  assert.ok(row, 'normal feedback controls use a shared row')
+  assert.ok(app.nodes(row, n => n.type === 'button' && n.children.includes('Verify result')).length)
+  assert.ok(app.nodes(row, n => n.props?.['aria-label']?.startsWith('Right pick:') && n.children.includes('True')).length)
+  assert.equal(app.nodes(row, n => n.props?.name === 'thumbsup').length, 0)
+  assert.ok(app.nodes(row, n => n.children?.includes('Wrong')).length)
+  assert.match(source, /\.harp-picks-controls\{[^}]*display:flex;[^}]*flex-wrap:nowrap/)
+})
+
+function ladderData(over = {}) {
+  const tiers = [['claude-haiku-5-5', 'gpt-6-luna'], ['claude-haiku-5-5', 'gpt-6-luna'], ['claude-sonnet-5-5', 'gpt-6.1-terra']]
+    .map(([a, c], tier) => ({ tier, name: ['trivial', 'easy', 'routine'][tier], anthropic: { model: a, effort: 'low', cost: 1 }, 'openai-codex': { model: c, effort: 'low', cost: 1 } }))
+  const base = routerData()
+  return routerData({ ladder: { tiers, modes: {}, efforts: [] }, recent: [
+    { ...base.recent[0], id: 21, text: 'rename a variable', pick: 'anthropic:claude-sonnet-5-5', effort: 'medium' },
+    { ...base.recent[0], id: 22, text: 'explain this query', pick: 'anthropic:claude-sonnet-5-5', effort: 'medium' },
+    { ...base.recent[0], id: 23, text: '1', by: 'followup' }], ...over })
+}
+const PROPOSALS = [
+  { id: 21, verdict: 'change', tier: 1, tier_name: 'easy', reason: 'tiny edit' },
+  { id: 22, verdict: 'right', tier: 2, tier_name: 'routine', reason: 'plain explanation' },
+  { id: 23, verdict: 'skip', reason: 'A bare reply has no context of its own.' }]
+const flush = () => new Promise(resolve => setImmediate(resolve))
+function reviewApp(rest, data = ladderData()) {
+  const app = fixture({ configured: false, usage: [] }, { rest })
+  app.results.router = { data, async refetch() { return {} } }
+  app.results.delegation = { data: { settings: { classifier: 'local', jobs: [] }, models: {}, latest: null }, refetch() {} }
+  app.slots[0] = 'diagram'
+  return app
+}
+const reviewTable = app => app.nodes(app.render(), n => n.type === 'table' && n.props['aria-label'] === 'Recent picks')[0]
+const reviewControl = (app, label) => app.nodes(app.render(), n => n.props?.['aria-label'] === label || (n.type === 'button' && app.text(n) === label))[0]
+
+test('model review is offered only with the cost ladder and defaults to the cheapest model', () => {
+  assert.equal(reviewControl(routerPage(), 'Review model'), undefined)
+  const app = routerPage(ladderData())
+  const model = reviewControl(app, 'Review model')
+  assert.equal(model.props.value, 'anthropic:claude-haiku-5-5')
+  assert.deepEqual(JSON.parse(JSON.stringify(app.nodes(model, n => n.type === 'option').map(n => n.props.value))),
+    ['anthropic:claude-haiku-5-5', 'openai-codex:gpt-6-luna', 'anthropic:claude-sonnet-5-5', 'openai-codex:gpt-6.1-terra'])
+  assert.ok(reviewControl(app, 'Review recent picks'))
+})
+
+test('review proposals show one choice per row and Apply posts exactly the ticked ones', async t => {
+  const replies = []
+  const app = reviewApp(path => { replies.push(path); return Promise.resolve(path === '/router/review' ? { model: 'm', proposals: PROPOSALS } : {}) })
+  t.after(app.dispose)
+  app.requests.length = 0
+  reviewControl(app, 'Review recent picks').props.onClick(); await flush()
+  assert.deepEqual(JSON.parse(JSON.stringify(app.requests.filter(r => r.path))), [{ path: '/router/review', method: 'POST', body: { model: 'anthropic:claude-haiku-5-5' }, timeoutMs: 180000 }])
+  const text = app.text(reviewTable(app))
+  assert.match(text, /Should be 1 · easy/)
+  assert.match(text, /True/)
+  assert.match(text, /Cannot judge/)
+  assert.equal(app.nodes(reviewTable(app), n => n.type === 'input' && n.props.type === 'checkbox').length, 2, 'skip rows are never selectable')
+  assert.ok(reviewControl(app, 'Apply 2 ratings'))
+  app.nodes(reviewTable(app), n => n.props?.['aria-label'] === 'Apply rating: explain this query')[0].props.onChange({ target: { checked: false } })
+  assert.ok(reviewControl(app, 'Apply 1 rating'))
+  assert.equal(replies.filter(p => p === '/router/feedback').length, 0, 'nothing saved before Apply')
+  app.requests.length = 0
+  reviewControl(app, 'Apply 1 rating').props.onClick(); await flush(); await flush()
+  assert.deepEqual(JSON.parse(JSON.stringify(app.requests.filter(r => r.path === '/router/feedback').map(r => r.body))), [{ id: 21, label: '1' }])
+  assert.doesNotMatch(app.text(reviewTable(app)), /Should be 1 · easy/, 'review is cleared after applying')
+})
+
+test('a failed review leaves the table untouched and says so', async t => {
+  const app = reviewApp(() => Promise.reject(new Error('The review model could not answer: boom')))
+  t.after(app.dispose)
+  reviewControl(app, 'Review recent picks').props.onClick(); await flush()
+  assert.ok(app.requests.some(r => r.notify?.kind === 'error' && /could not answer/.test(r.notify.message)))
+  assert.doesNotMatch(app.text(reviewTable(app)), /Should be|Cannot judge/)
+})
+
+test('recent picks has a constrained message column and readable model cells', () => {
+  const app = routerPage()
+  const page = app.render()
+  const table = app.nodes(page, n => n.type === 'table' && n.props['aria-label'] === 'Recent picks')[0]
+  assert.match(table.props.className, /harp-picks-table/)
+  assert.ok(app.nodes(table, n => n.props?.title === 'openai-codex:gpt-6-sol · medium').length)
+  assert.match(source, /\.harp-picks-table\s*\{[^}]*table-layout\s*:\s*fixed/)
+})
+
 test('diagram shows the router: key state, flow, candidates, load and learning', () => {
   const app = routerPage()
   const text = app.text(app.render())
-  for (const part of [/Jev API found/, /Tony/, /Jev Thinking/, /Provider/, /Agent/, /Effort/, /gpt-6-sol/, /Shadow/, /why does the app crash/, /9 of 12/])
+  for (const part of [/Jev API found/, /Tony/, /Local Learner/, /Jev/, /Provider/, /Agent/, /Effort/, /gpt-6-sol/, /Shadow/, /why does the app crash/, /9 of 12/])
     assert.match(text, part)
   assert.doesNotMatch(text, /Provider load limit/, 'focus and provider load moved to Delegation')
   app.slots[0] = 'delegation'
@@ -753,7 +1023,7 @@ test('focus, plan weights and heavyweight are saved together from Delegation', a
   assert.equal(body.mode, 'best')
   assert.equal(body.heavyweight, choice)
   assert.equal(body.plans.anthropic.a1, 'x20')
-  assert.equal(body.candidates.length, 2)
+  assert.equal(Object.hasOwn(body, 'candidates'), false, 'unchanged candidates must not overwrite a separate draft')
 })
 
 test('feedback reaches the backend and Diagram has no sample runner', async () => {
